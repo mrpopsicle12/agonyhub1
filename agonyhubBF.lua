@@ -1262,7 +1262,7 @@ return Library
 end)()
 local Hub = AgonyUI.Create({
     Id = "AgonyHubBloxFruits",
-    Version = "2.0.1",
+    Version = "2.0.2",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
@@ -1285,213 +1285,268 @@ local Hub = AgonyUI.Create({
 })
 Hub:Home("Home")
 Hub:Section("Main","First Sea")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local player = Players.LocalPlayer
 local firstSea = game.PlaceId == 2753915549
-local player = game:GetService("Players").LocalPlayer
-local storage = game:GetService("ReplicatedStorage")
-local questPosition = Vector3.new(1051.79785, 14.5119333, 1557.74255)
-local gatherPosition = Vector3.new(1114.26172, 13.1855764, 1590.18359)
-local farmStatus = Hub:Label("Main", "Auto Farm Status", firstSea and "Ready" or "First Sea only")
-local bringStatus = Hub:Label("Main", "Bring Mobs Status", "Idle")
-local progress = Hub:Label("Main", "Observed Kills", "0 / 5")
-local generation = 0
-local enabled = false
-local setAutoFarm
-local function setStatus(label, value)
+local Quest = {
+    Name = "BanditQuest1",
+    Id = 1,
+    Enemy = "Bandit",
+    Required = 5,
+    MinimumLevel = 0,
+    MaximumLevel = 9,
+    NPC = Vector3.new(1051.79785,14.5119333,1557.74255),
+    Area = Vector3.new(1114.26172,13.1855764,1590.18359)
+}
+local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5}
+local farmStatus = Hub:Label("Main","Farm Status",firstSea and "Ready" or "First Sea only")
+local weaponStatus = Hub:Label("Main","Equipped Weapon","None")
+local groupStatus = Hub:Label("Main","Bring Mobs Status","Idle")
+local killStatus = Hub:Label("Main","Observed Kills","0 / 5")
+local session = 0
+local hover = nil
+local setFarm
+Hub:Dropdown("Main","Select Weapon",{"Melee","Sword","Blox Fruit","Gun"},"Melee",function(value)
+    Settings.Weapon = value
+end)
+Hub:Dropdown("Main","Farm Height",{"4","5","6","8","10"},"5",function(value)
+    Settings.FarmHeight = tonumber(value) or 5
+end)
+Hub:Toggle("Main","Auto Attack",true,function(value)
+    Settings.AutoAttack = value
+end)
+Hub:Toggle("Main","Bring Mobs",true,function(value)
+    Settings.BringMobs = value
+end)
+local function status(label,value)
     if label.Parent and label.Text ~= value then
         label.Text = value
-        print("[AGONY HUB] " .. value)
+        print("[AGONY HUB] "..value)
     end
 end
-local function getCharacter()
-    local character = player.Character
-    if not character then return end
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    local root = character:FindFirstChild("HumanoidRootPart")
-    if humanoid and root and humanoid.Health > 0 then
-        return character, humanoid, root
-    end
+local function active(id)
+    return Settings.AutoFarmLevel and id == session and farmStatus:IsDescendantOf(game)
 end
-local function getLevel()
+local function characterParts()
+    local model = player.Character
+    if not model then return end
+    local h = model:FindFirstChildOfClass("Humanoid")
+    local r = model:FindFirstChild("HumanoidRootPart")
+    if h and r and h.Health > 0 then return model,h,r end
+end
+local function level()
     local data = player:FindFirstChild("Data")
-    local level = data and data:FindFirstChild("Level")
-    return level and tonumber(level.Value)
+    local v = data and data:FindFirstChild("Level")
+    return v and tonumber(v.Value)
 end
-local function runTest(token)
-    local function active()
-        return enabled and token == generation and farmStatus:IsDescendantOf(game)
+local function category(tool)
+    local tip = string.lower(tool.ToolTip or ""):gsub("[^%a]","")
+    if tip == "melee" or tip == "combat" or tool.Name == "Combat" then return "Melee" end
+    if tip == "sword" then return "Sword" end
+    if tip == "bloxfruit" or tip == "devilfruit" or tip == "fruit" then return "Blox Fruit" end
+    if tip == "gun" then return "Gun" end
+end
+local function equip(character,humanoid)
+    for _,tool in ipairs(character:GetChildren()) do
+        if tool:IsA("Tool") and category(tool) == Settings.Weapon then return tool end
     end
-    local function finish(message)
-        if not active() then return end
-        setStatus(farmStatus, message)
-        enabled = false
-        task.defer(function()
-            if generation == token then setAutoFarm(false) end
-        end)
-    end
-    local function walkTo(position, timeout)
-        local deadline = os.clock() + timeout
-        while active() and os.clock() < deadline do
-            local _, humanoid, root = getCharacter()
-            if not root then return false end
-            if (root.Position - position).Magnitude <= 8 then return true end
-            humanoid:MoveTo(position)
-            task.wait(0.4)
+    local backpack = player:FindFirstChildOfClass("Backpack")
+    if backpack then
+        for _,tool in ipairs(backpack:GetChildren()) do
+            if tool:IsA("Tool") and category(tool) == Settings.Weapon then
+                humanoid:EquipTool(tool)
+                if tool.Parent == character then return tool end
+            end
         end
-        return false
     end
-    local level = getLevel()
-    if not level then return finish("Level unavailable") end
-    if level >= 10 then return finish("Bandit test: Lv. 0-9") end
-    local enemies = workspace:FindFirstChild("Enemies")
-    local npcs = workspace:FindFirstChild("NPCs")
-    local giver = npcs and npcs:FindFirstChild("Bandit Quest Giver")
-    if not enemies or not giver then return finish("Bandit area not loaded") end
-    local remotes = storage:FindFirstChild("Remotes")
-    local remote = remotes and remotes:FindFirstChild("CommF_")
-    if not remote or not remote:IsA("RemoteFunction") then
-        return finish("Quest remote unavailable")
+end
+local function releaseHover(id)
+    if not hover or (id and hover.id ~= id) then return end
+    local h = hover
+    hover = nil
+    if h.position then h.position:Destroy() end
+    if h.attachment then h.attachment:Destroy() end
+end
+local function holdAbove(id,root,enemyRoot)
+    if not hover or hover.root ~= root or hover.id ~= id then
+        releaseHover()
+        local attachment = Instance.new("Attachment")
+        attachment.Name = "AgonyFarmAnchor"
+        attachment.Parent = root
+        local align = Instance.new("AlignPosition")
+        align.Name = "AgonyFarmHover"
+        align.Mode = Enum.PositionAlignmentMode.OneAttachment
+        align.Attachment0 = attachment
+        align.ApplyAtCenterOfMass = true
+        align.MaxForce = math.max(10000,root.AssemblyMass * workspace.Gravity * 8)
+        align.MaxVelocity = 35
+        align.Responsiveness = 35
+        align.Position = root.Position
+        align.Parent = root
+        hover = {id = id, root = root, attachment = attachment, position = align}
     end
-    setStatus(farmStatus, "Walking to quest")
-    if not walkTo(questPosition, 30) then
-        return finish("Cannot reach quest NPC")
+    hover.position.Position = enemyRoot.Position + Vector3.new(0,Settings.FarmHeight,0)
+end
+local function walk(id,position,timeout)
+    releaseHover(id)
+    local deadline = os.clock() + timeout
+    while active(id) and os.clock() < deadline do
+        local _,h,r = characterParts()
+        if not r then return false end
+        if (r.Position - position).Magnitude <= 8 then return true end
+        h:MoveTo(position)
+        task.wait(0.35)
     end
-    setStatus(farmStatus, "Requesting quest")
-    local ok, result = pcall(function()
-        return remote:InvokeServer("StartQuest", "BanditQuest1", 1)
+    return false
+end
+local function stop(id,message)
+    if id ~= session then return end
+    releaseHover(id)
+    if not Settings.AutoFarmLevel then return end
+    Settings.AutoFarmLevel = false
+    status(farmStatus,message)
+    task.defer(function()
+        if id == session then setFarm(false) end
     end)
-    if not active() then return end
-    if not ok then
-        warn("[AGONY HUB] Quest request:", result)
-        return finish("Quest request failed")
-    end
-    print("[AGONY HUB] Quest response:", result)
-    setStatus(farmStatus, "Walking to Bandits")
-    if not walkTo(gatherPosition, 30) then
-        return finish("Cannot reach Bandits")
-    end
-    local seen, attempted, counted = {}, {}, {}
-    local kills = 0
-    local deadline = os.clock() + 150
-    local nextGroup = 0
-    local nextAttack = 0
-    local nextMove = 0
-    while active() and os.clock() < deadline do
-        local currentLevel = getLevel()
-        if currentLevel and currentLevel >= 10 then return finish("Lv. 10 reached") end
-        local character, humanoid, root = getCharacter()
-        if not character then return finish("Character unavailable") end
-        for enemy, h in pairs(seen) do
-            if not counted[enemy] and h.Health <= 0 then
+end
+local function requestQuest(id)
+    local npcs = workspace:FindFirstChild("NPCs")
+    if not npcs or not npcs:FindFirstChild("Bandit Quest Giver") then return false,"Quest NPC unavailable" end
+    status(farmStatus,"Walking to quest")
+    if not walk(id,Quest.NPC,30) then return false,"Cannot reach quest" end
+    if not active(id) then return false,"Stopped" end
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local remote = remotes and remotes:FindFirstChild("CommF_")
+    if not remote or not remote:IsA("RemoteFunction") then return false,"Quest remote unavailable" end
+    status(farmStatus,"Requesting quest")
+    local done,ok,result = false,false,nil
+    task.spawn(function()
+        ok,result = pcall(function() return remote:InvokeServer("StartQuest",Quest.Name,Quest.Id) end)
+        done = true
+    end)
+    local deadline = os.clock() + 10
+    while active(id) and not done and os.clock() < deadline do task.wait(0.1) end
+    if not done then return false,"Quest response timeout" end
+    if not ok or result == false then return false,"Quest request failed" end
+    print("[AGONY HUB] Quest response:",result)
+    return true
+end
+local function farm(id)
+    local lv = level()
+    if not lv then return stop(id,"Level unavailable") end
+    if lv < Quest.MinimumLevel or lv > Quest.MaximumLevel then return stop(id,"Bandit test: Lv. 0-9") end
+    local folder = workspace:FindFirstChild("Enemies")
+    if not folder then return stop(id,"Enemies unavailable") end
+    local ok,message = requestQuest(id)
+    if not ok then return stop(id,message) end
+    status(farmStatus,"Walking to Bandits")
+    if not walk(id,Quest.Area,30) then return stop(id,"Cannot reach Bandits") end
+    local watched,attempted,counted = {},{},{}
+    local kills,nextAttack,nextWalk,nextGroup = 0,0,0,0
+    local deadline = os.clock() + 180
+    while active(id) and os.clock() < deadline do
+        local currentLevel = level()
+        if currentLevel and currentLevel > Quest.MaximumLevel then return stop(id,"Lv. 10 reached") end
+        local character,h,r = characterParts()
+        if not r then return stop(id,"Character unavailable") end
+        for enemy,humanoid in pairs(watched) do
+            if not counted[enemy] and humanoid.Health <= 0 then
                 counted[enemy] = true
                 kills = kills + 1
-                setStatus(progress, tostring(kills) .. " / 5")
+                status(killStatus,tostring(kills).." / "..Quest.Required)
             end
         end
-        if kills >= 5 then return finish("5 kills observed") end
-        local nearby = {}
-        for _, enemy in ipairs(enemies:GetChildren()) do
-            if enemy.Name == "Bandit" and enemy:IsA("Model") then
-                local h = enemy:FindFirstChildOfClass("Humanoid")
-                local er = enemy:FindFirstChild("HumanoidRootPart")
-                if h and er and h.Health > 0 and (er.Position - gatherPosition).Magnitude <= 230 then
-                    seen[enemy] = h
-                    nearby[#nearby + 1] = {model = enemy, root = er}
-                end
-            end
-        end
+        if kills >= Quest.Required then return stop(id,"5 kills observed") end
+        local candidates = {}
         local now = os.clock()
-        if now >= nextGroup then
-            nextGroup = now + 2
-            local moved = 0
-            for _, item in ipairs(nearby) do
-                if not attempted[item.model] and (item.root.Position - root.Position).Magnitude <= 100 then
-                    attempted[item.model] = true
-                    local movedOk = pcall(function()
-                        item.model:PivotTo(CFrame.new(gatherPosition))
-                    end)
-                    if movedOk then moved = moved + 1 end
+        local grouping = Settings.BringMobs and now >= nextGroup
+        if grouping then nextGroup = now + 2 end
+        for _,enemy in ipairs(folder:GetChildren()) do
+            if enemy:IsA("Model") and enemy.Name == Quest.Enemy then
+                local eh = enemy:FindFirstChildOfClass("Humanoid")
+                local er = enemy:FindFirstChild("HumanoidRootPart")
+                if eh and er and eh.Health > 0 and (er.Position - Quest.Area).Magnitude <= 230 then
+                    watched[enemy] = eh
+                    if grouping and not attempted[enemy] and (er.Position - r.Position).Magnitude <= 100 then
+                        attempted[enemy] = true
+                        pcall(function() enemy:PivotTo(CFrame.new(Quest.Area)) end)
+                    end
+                    candidates[#candidates+1] = er
                 end
             end
-            if moved > 0 then
-                setStatus(bringStatus, "Local move: " .. moved)
-            end
         end
-        local grouped = 0
-        local target, distance = nil, math.huge
-        for _, item in ipairs(nearby) do
-            if (item.root.Position - gatherPosition).Magnitude <= 8 then grouped = grouped + 1 end
-            local d = (item.root.Position - root.Position).Magnitude
-            if d < distance then target, distance = item.root, d end
+        local target,distance,grouped = nil,math.huge,0
+        for _,er in ipairs(candidates) do
+            local d = (er.Position - r.Position).Magnitude
+            if d < distance then target,distance = er,d end
+            if (er.Position - Quest.Area).Magnitude <= 8 then grouped = grouped + 1 end
         end
-        if now >= nextMove then
-            nextMove = now + 0.5
-            if #nearby > 0 then
-                setStatus(bringStatus, "Near point: " .. grouped .. " / " .. #nearby)
+        if Settings.BringMobs then
+            status(groupStatus,tostring(grouped).." / "..#candidates.." near point")
+        else
+            status(groupStatus,"Off")
+        end
+        local tool = equip(character,h)
+        status(weaponStatus,tool and tool.Name or (Settings.Weapon.." not found"))
+        if not target then
+            releaseHover(id)
+            status(farmStatus,"Waiting for Bandits")
+            if now >= nextWalk then h:MoveTo(Quest.Area); nextWalk = now + 0.5 end
+        elseif distance > 25 then
+            releaseHover(id)
+            status(farmStatus,"Approaching Bandit")
+            if now >= nextWalk then h:MoveTo(target.Position); nextWalk = now + 0.5 end
+        else
+            if not hover then h:MoveTo(r.Position) end
+            holdAbove(id,r,target)
+            local above = target.Position + Vector3.new(0,Settings.FarmHeight,0)
+            if (r.Position - above).Magnitude > 3 then
+                status(farmStatus,"Moving above Bandit")
+            elseif not Settings.AutoAttack then
+                status(farmStatus,"Holding above Bandit")
+            elseif not tool then
+                status(farmStatus,"Selected weapon not found")
             else
-                setStatus(bringStatus, "Waiting for Bandits")
-            end
-            if target then
-                if distance > 5 then
-                    humanoid:MoveTo(target.Position)
-                    setStatus(farmStatus, "Approaching Bandit")
-                else
-                    humanoid:MoveTo(root.Position)
-                    setStatus(farmStatus, "Attacking")
-                end
-            else
-                humanoid:MoveTo(gatherPosition)
-                setStatus(farmStatus, "Waiting for Bandits")
-            end
-        end
-        if target and distance <= 7 and now >= nextAttack then
-            nextAttack = now + 0.35
-            local tool = character:FindFirstChildOfClass("Tool")
-            if not tool then
-                local backpack = player:FindFirstChildOfClass("Backpack")
-                local combat = backpack and backpack:FindFirstChild("Combat")
-                if combat and combat:IsA("Tool") then
-                    humanoid:EquipTool(combat)
-                    tool = combat
+                status(farmStatus,"Attacking from above")
+                if now >= nextAttack then
+                    nextAttack = now + 0.35
+                    tool:Activate()
                 end
             end
-            if tool then
-                tool:Activate()
-            else
-                setStatus(farmStatus, "Equip Combat manually")
-            end
         end
-        task.wait(0.15)
+        task.wait(0.12)
     end
-    finish("Test timeout")
+    releaseHover(id)
+    if active(id) then stop(id,"Test timeout") end
 end
-setAutoFarm = Hub:Toggle("Main", "Auto Farm Level", false, function(value)
-    generation = generation + 1
-    local token = generation
+setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
+    session = session + 1
+    local id = session
+    releaseHover()
     if not value then
-        local wasEnabled = enabled
-        enabled = false
-        local _, humanoid, root = getCharacter()
-        if humanoid and root then humanoid:MoveTo(root.Position) end
-        if wasEnabled then setStatus(farmStatus, "Stopped") end
+        local wasRunning = Settings.AutoFarmLevel
+        Settings.AutoFarmLevel = false
+        local _,h,r = characterParts()
+        if r then h:MoveTo(r.Position) end
+        if wasRunning then status(farmStatus,"Stopped") end
         return
     end
     if not firstSea then
-        setStatus(farmStatus, "First Sea only")
-        task.defer(function() if generation == token then setAutoFarm(false) end end)
+        status(farmStatus,"First Sea only")
+        task.defer(function() if id == session then setFarm(false) end end)
         return
     end
-    enabled = true
-    setStatus(progress, "0 / 5")
-    setStatus(bringStatus, "Starting")
-    setStatus(farmStatus, "Starting Bandit test")
+    Settings.AutoFarmLevel = true
+    status(killStatus,"0 / "..Quest.Required)
+    status(farmStatus,"Starting")
     task.spawn(function()
-        local ok, err = pcall(runTest, token)
-        if not ok and generation == token and enabled then
-            warn("[AGONY HUB] Bandit test:", err)
-            enabled = false
-            setStatus(farmStatus, "Error - check console")
-            task.defer(function() if generation == token then setAutoFarm(false) end end)
+        local ok,err = pcall(farm,id)
+        if not ok then
+            warn("[AGONY HUB] Farm error:",err)
+            stop(id,"Error - check console")
         end
+        releaseHover(id)
     end)
 end)
 return Hub
