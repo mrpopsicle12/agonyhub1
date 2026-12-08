@@ -1262,7 +1262,7 @@ return Library
 end)()
 local Hub = AgonyUI.Create({
     Id = "AgonyHubBloxFruits",
-    Version = "2.0.3",
+    Version = "2.0.4",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
@@ -1300,7 +1300,7 @@ local Quest = {
     NPC = Vector3.new(1051.79785,14.5119333,1557.74255),
     Area = Vector3.new(1114.26172,13.1855764,1590.18359)
 }
-local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5}
+local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5, AttackSpeed = 3}
 local onFarmChanged
 local setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
     if onFarmChanged then onFarmChanged(value) end
@@ -1309,6 +1309,7 @@ local farmStatus = Hub:Label("Main","Farm Status",firstSea and "Ready" or "First
 local weaponStatus = Hub:Label("Main","Equipped Weapon","None")
 local groupStatus = Hub:Label("Main","Bring Mobs Status","Idle")
 local killStatus = Hub:Label("Main","Observed Kills","0 / 5")
+local attackStatus = Hub:Label("Main","Attack Status","Idle")
 local session = 0
 local hover = nil
 local movement = nil
@@ -1321,6 +1322,9 @@ Hub:Dropdown("Main","Farm Height",{"4","5","6","8","10"},"5",function(value)
 end)
 Hub:Toggle("Main","Auto Attack",true,function(value)
     Settings.AutoAttack = value
+end)
+Hub:Dropdown("Main","Attack Speed",{"2","3","4","5","6"},"3",function(value)
+    Settings.AttackSpeed = math.clamp(tonumber(value) or 3,2,6)
 end)
 Hub:Toggle("Main","Bring Mobs",true,function(value)
     Settings.BringMobs = value
@@ -1500,8 +1504,9 @@ local function farm(id)
     if not travel(id,Quest.Area + Vector3.new(0,Settings.FarmHeight,0)) then return stop(id,"Cannot reach Bandits") end
     local folder = workspace:FindFirstChild("Enemies")
     if not folder then return stop(id,"Enemies unavailable") end
-    local watched,attempted,counted = {},{},{}
+    local watched,attempted,counted,previousHealth = {},{},{},{}
     local kills,nextAttack,nextWalk,nextGroup = 0,0,0,0
+    local lastDamage,lastPulse,pulses = -math.huge,-math.huge,0
     local deadline = os.clock() + 180
     while active(id) and os.clock() < deadline do
         local currentLevel = level()
@@ -1509,6 +1514,10 @@ local function farm(id)
         local character,h,r = characterParts()
         if not r then return stop(id,"Character unavailable") end
         for enemy,humanoid in pairs(watched) do
+            if previousHealth[enemy] and humanoid.Health < previousHealth[enemy] then
+                lastDamage = os.clock()
+            end
+            previousHealth[enemy] = humanoid.Health
             if not counted[enemy] and humanoid.Health <= 0 then
                 counted[enemy] = true
                 kills = kills + 1
@@ -1519,16 +1528,22 @@ local function farm(id)
         local candidates = {}
         local now = os.clock()
         local grouping = Settings.BringMobs and now >= nextGroup
-        if grouping then nextGroup = now + 2 end
+        if grouping then nextGroup = now + 1.5 end
         for _,enemy in ipairs(folder:GetChildren()) do
             if enemy:IsA("Model") and enemy.Name == Quest.Enemy then
                 local eh = enemy:FindFirstChildOfClass("Humanoid")
                 local er = enemy:FindFirstChild("HumanoidRootPart")
                 if eh and er and eh.Health > 0 and (er.Position - Quest.Area).Magnitude <= 230 then
                     watched[enemy] = eh
-                    if grouping and not attempted[enemy] and (er.Position - r.Position).Magnitude <= 100 then
-                        attempted[enemy] = true
-                        pcall(function() enemy:PivotTo(CFrame.new(Quest.Area)) end)
+                    if grouping and (er.Position - Quest.Area).Magnitude > 5 then
+                        local tries = attempted[enemy] or 0
+                        if tries < 4 then
+                            attempted[enemy] = tries + 1
+                            local n = #candidates + 1
+                            local angle = n * 2.39996323
+                            local offset = Vector3.new(math.cos(angle)*1.5,0,math.sin(angle)*1.5)
+                            pcall(function() enemy:PivotTo(CFrame.new(Quest.Area + offset)) end)
+                        end
                     end
                     candidates[#candidates+1] = er
                 end
@@ -1547,6 +1562,19 @@ local function farm(id)
         end
         local tool = equip(character,h)
         status(weaponStatus,tool and tool.Name or (Settings.Weapon.." not found"))
+        if not Settings.AutoAttack then
+            status(attackStatus,"Off")
+        elseif not target then
+            status(attackStatus,"Waiting for target")
+        elseif not tool then
+            status(attackStatus,"Weapon unavailable")
+        elseif now - lastDamage < 3 then
+            status(attackStatus,"Damage observed")
+        elseif pulses >= 6 and now - lastPulse < 2 then
+            status(attackStatus,"No damage observed")
+        else
+            status(attackStatus,"Ready")
+        end
         if not target then
             releaseHover(id)
             status(farmStatus,"Waiting for Bandits")
@@ -1575,12 +1603,21 @@ local function farm(id)
             else
                 status(farmStatus,"Attacking from above")
                 if now >= nextAttack then
-                    nextAttack = now + 0.35
-                    tool:Activate()
+                    nextAttack = now + 1 / Settings.AttackSpeed
+                    if tool.Parent == character and tool.Enabled then
+                        tool:Deactivate()
+                        tool:Activate()
+                        pulses = pulses + 1
+                        lastPulse = now
+                        task.wait(0.05)
+                        if tool.Parent then tool:Deactivate() end
+                    else
+                        status(attackStatus,"Weapon cooldown")
+                    end
                 end
             end
         end
-        task.wait(0.12)
+        task.wait(0.05)
     end
     cancelTween(id)
     releaseHover(id)
@@ -1597,6 +1634,7 @@ onFarmChanged = function(value)
         local _,h,r = characterParts()
         if r then h:MoveTo(r.Position) end
         if wasRunning then status(farmStatus,"Stopped") end
+        status(attackStatus,"Idle")
         return
     end
     if not firstSea then
@@ -1606,6 +1644,7 @@ onFarmChanged = function(value)
     end
     Settings.AutoFarmLevel = true
     status(killStatus,"0 / "..Quest.Required)
+    status(attackStatus,"Ready")
     status(farmStatus,"Starting")
     task.spawn(function()
         local ok,err = pcall(farm,id)
