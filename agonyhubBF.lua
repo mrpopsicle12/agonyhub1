@@ -1262,7 +1262,7 @@ return Library
 end)()
 local Hub = AgonyUI.Create({
     Id = "AgonyHubBloxFruits",
-    Version = "2.0.4",
+    Version = "2.0.6",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
@@ -1313,6 +1313,7 @@ local attackStatus = Hub:Label("Main","Attack Status","Idle")
 local session = 0
 local hover = nil
 local movement = nil
+local attackPulse = nil
 local TWEEN_SPEED = 180
 Hub:Dropdown("Main","Select Weapon",{"Melee","Sword","Blox Fruit","Gun"},"Melee",function(value)
     Settings.Weapon = value
@@ -1371,6 +1372,47 @@ local function equip(character,humanoid)
         end
     end
 end
+local function releaseAttack(id)
+    if not attackPulse or (id and attackPulse.id ~= id) then return end
+    local pulse = attackPulse
+    attackPulse = nil
+    if pulse.tool and pulse.tool.Parent then
+        pcall(function() pulse.tool:Deactivate() end)
+    end
+    if pulse.virtualUser then
+        pcall(function() pulse.virtualUser:Button1Up(pulse.point,pulse.camera) end)
+    end
+end
+local function triggerAttack(id,tool,target,method,now)
+    releaseAttack(id)
+    local duration = math.min(0.22,0.65 / Settings.AttackSpeed)
+    if method == "M1" then
+        local camera = workspace.CurrentCamera
+        if camera then
+            local projected,visible = camera:WorldToViewportPoint(target.Position)
+            if visible then
+                local point = Vector2.new(projected.X,projected.Y)
+                local cameraFrame = camera.CFrame
+                local ok,vu = pcall(function()
+                    local service = game:GetService("VirtualUser")
+                    service:Button1Down(point,cameraFrame)
+                    return service
+                end)
+                if ok then
+                    attackPulse = {id=id,virtualUser=vu,point=point,camera=cameraFrame,releaseAt=now+duration}
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    if not tool.Enabled then return false end
+    local ok = pcall(function() tool:Activate() end)
+    if ok then
+        attackPulse = {id=id,tool=tool,releaseAt=now+duration}
+    end
+    return ok
+end
 local function releaseHover(id)
     if not hover or (id and hover.id ~= id) then return end
     local h = hover
@@ -1378,7 +1420,7 @@ local function releaseHover(id)
     if h.position then h.position:Destroy() end
     if h.attachment then h.attachment:Destroy() end
 end
-local function holdAbove(id,root,enemyRoot)
+local function holdAbove(id,root)
     if not hover or hover.root ~= root or hover.id ~= id then
         releaseHover()
         local attachment = Instance.new("Attachment")
@@ -1389,14 +1431,15 @@ local function holdAbove(id,root,enemyRoot)
         align.Mode = Enum.PositionAlignmentMode.OneAttachment
         align.Attachment0 = attachment
         align.ApplyAtCenterOfMass = true
-        align.MaxForce = math.max(10000,root.AssemblyMass * workspace.Gravity * 8)
-        align.MaxVelocity = 35
-        align.Responsiveness = 35
-        align.Position = root.Position
+        align.MaxForce = math.max(10000,root.AssemblyMass * workspace.Gravity * 50)
+        align.MaxVelocity = 80
+        align.Responsiveness = 100
+        align.RigidityEnabled = true
+        align.Position = Quest.Area + Vector3.new(0,Settings.FarmHeight,0)
         align.Parent = root
         hover = {id = id, root = root, attachment = attachment, position = align}
     end
-    hover.position.Position = enemyRoot.Position + Vector3.new(0,Settings.FarmHeight,0)
+    hover.position.Position = Quest.Area + Vector3.new(0,Settings.FarmHeight,0)
 end
 local function cancelTween(id)
     if not movement or (id and movement.id ~= id) then return end
@@ -1455,6 +1498,7 @@ local function travel(id,position)
 end
 local function stop(id,message)
     if id ~= session then return end
+    releaseAttack(id)
     cancelTween(id)
     releaseHover(id)
     if not Settings.AutoFarmLevel then return end
@@ -1505,14 +1549,22 @@ local function farm(id)
     local folder = workspace:FindFirstChild("Enemies")
     if not folder then return stop(id,"Enemies unavailable") end
     local watched,attempted,counted,previousHealth = {},{},{},{}
-    local kills,nextAttack,nextWalk,nextGroup = 0,0,0,0
-    local lastDamage,lastPulse,pulses = -math.huge,-math.huge,0
+    local kills,nextAttack,nextGroup = 0,0,0
+    local lastDamage = -math.huge
+    local attackMethod = "Tool"
+    local methodStart = os.clock()
+    local methodPulses = 0
+    local selectedTool = nil
+    local virtualUnavailable = false
     local deadline = os.clock() + 180
     while active(id) and os.clock() < deadline do
         local currentLevel = level()
         if currentLevel and currentLevel > Quest.MaximumLevel then return stop(id,"Lv. 10 reached") end
         local character,h,r = characterParts()
         if not r then return stop(id,"Character unavailable") end
+        cancelTween(id)
+        if not hover or hover.root ~= r then h:MoveTo(r.Position) end
+        holdAbove(id,r)
         for enemy,humanoid in pairs(watched) do
             if previousHealth[enemy] and humanoid.Health < previousHealth[enemy] then
                 lastDamage = os.clock()
@@ -1527,6 +1579,9 @@ local function farm(id)
         if kills >= Quest.Required then return stop(id,"5 kills observed") end
         local candidates = {}
         local now = os.clock()
+        if attackPulse and attackPulse.id == id and (now >= attackPulse.releaseAt or not Settings.AutoAttack) then
+            releaseAttack(id)
+        end
         local grouping = Settings.BringMobs and now >= nextGroup
         if grouping then nextGroup = now + 1.5 end
         for _,enemy in ipairs(folder:GetChildren()) do
@@ -1534,6 +1589,11 @@ local function farm(id)
                 local eh = enemy:FindFirstChildOfClass("Humanoid")
                 local er = enemy:FindFirstChild("HumanoidRootPart")
                 if eh and er and eh.Health > 0 and (er.Position - Quest.Area).Magnitude <= 230 then
+                    if watched[enemy] ~= eh or counted[enemy] then
+                        attempted[enemy] = nil
+                        counted[enemy] = nil
+                        previousHealth[enemy] = eh.Health
+                    end
                     watched[enemy] = eh
                     if grouping and (er.Position - Quest.Area).Magnitude > 5 then
                         local tries = attempted[enemy] or 0
@@ -1562,63 +1622,67 @@ local function farm(id)
         end
         local tool = equip(character,h)
         status(weaponStatus,tool and tool.Name or (Settings.Weapon.." not found"))
-        if not Settings.AutoAttack then
-            status(attackStatus,"Off")
-        elseif not target then
-            status(attackStatus,"Waiting for target")
-        elseif not tool then
-            status(attackStatus,"Weapon unavailable")
-        elseif now - lastDamage < 3 then
-            status(attackStatus,"Damage observed")
-        elseif pulses >= 6 and now - lastPulse < 2 then
-            status(attackStatus,"No damage observed")
-        else
-            status(attackStatus,"Ready")
+        if tool ~= selectedTool then
+            releaseAttack(id)
+            selectedTool = tool
+            attackMethod = "Tool"
+            methodStart = now
+            methodPulses = 0
+            nextAttack = now
         end
-        if not target then
-            releaseHover(id)
-            status(farmStatus,"Waiting for Bandits")
-            if now >= nextWalk then
-                startTween(id,Quest.Area + Vector3.new(0,Settings.FarmHeight,0))
-                nextWalk = now + 0.5
+        if not Settings.AutoAttack or not target or not tool then
+            releaseAttack(id)
+            methodStart = now
+            methodPulses = 0
+            nextAttack = now
+            status(attackStatus,not Settings.AutoAttack and "Off" or (not target and "Waiting for target" or "Weapon unavailable"))
+        elseif distance <= Settings.FarmHeight + 4 and hover and hover.id == id then
+            if attackMethod == "Tool" and not virtualUnavailable and methodPulses >= 8 and now - math.max(lastDamage,methodStart) >= 3 then
+                attackMethod = "M1"
+                methodStart = now
+                methodPulses = 0
+                print("[AGONY HUB] Tool activation showed no damage; trying M1 input")
             end
-        elseif distance > 25 then
-            releaseHover(id)
-            status(farmStatus,"Tweening to Bandit")
-            if now >= nextWalk then
-                startTween(id,target.Position + Vector3.new(0,Settings.FarmHeight,0))
-                nextWalk = now + 0.5
-            end
-        else
-            cancelTween(id)
-            if not hover then h:MoveTo(r.Position) end
-            holdAbove(id,r,target)
-            local above = target.Position + Vector3.new(0,Settings.FarmHeight,0)
-            if (r.Position - above).Magnitude > 3 then
-                status(farmStatus,"Moving above Bandit")
-            elseif not Settings.AutoAttack then
-                status(farmStatus,"Holding above Bandit")
-            elseif not tool then
-                status(farmStatus,"Selected weapon not found")
-            else
-                status(farmStatus,"Attacking from above")
-                if now >= nextAttack then
-                    nextAttack = now + 1 / Settings.AttackSpeed
-                    if tool.Parent == character and tool.Enabled then
-                        tool:Deactivate()
-                        tool:Activate()
-                        pulses = pulses + 1
-                        lastPulse = now
-                        task.wait(0.05)
-                        if tool.Parent then tool:Deactivate() end
-                    else
-                        status(attackStatus,"Weapon cooldown")
-                    end
+            if now >= nextAttack and not attackPulse then
+                nextAttack = now + 1 / Settings.AttackSpeed
+                if triggerAttack(id,tool,target,attackMethod,now) then
+                    methodPulses = methodPulses + 1
+                elseif attackMethod == "M1" then
+                    virtualUnavailable = true
+                    attackMethod = "Tool"
+                    methodStart = now
+                    methodPulses = 0
+                    print("[AGONY HUB] M1 input unavailable; using tool activation")
                 end
             end
+            if now - lastDamage < 3 then
+                status(attackStatus,"Damage observed")
+            elseif methodPulses >= 8 and now - lastDamage >= 3 then
+                status(attackStatus,attackMethod.." - no damage")
+            else
+                status(attackStatus,attackMethod.." / "..Settings.AttackSpeed.."/s")
+            end
+        else
+            releaseAttack(id)
+            status(attackStatus,"Waiting for range")
+        end
+        local above = Quest.Area + Vector3.new(0,Settings.FarmHeight,0)
+        if (r.Position - above).Magnitude > 3 then
+            status(farmStatus,"Holding fixed point")
+        elseif not target then
+            status(farmStatus,"Waiting above spawn")
+        elseif distance > Settings.FarmHeight + 4 then
+            status(farmStatus,"Waiting for mobs to group")
+        elseif not Settings.AutoAttack then
+            status(farmStatus,"Holding above spawn")
+        elseif not tool then
+            status(farmStatus,"Selected weapon not found")
+        else
+            status(farmStatus,"Attacking from fixed point")
         end
         task.wait(0.05)
     end
+    releaseAttack(id)
     cancelTween(id)
     releaseHover(id)
     if active(id) then stop(id,"Test timeout") end
@@ -1626,6 +1690,7 @@ end
 onFarmChanged = function(value)
     session = session + 1
     local id = session
+    releaseAttack()
     cancelTween()
     releaseHover()
     if not value then
@@ -1652,6 +1717,7 @@ onFarmChanged = function(value)
             warn("[AGONY HUB] Farm error:",err)
             stop(id,"Error - check console")
         end
+        releaseAttack(id)
         cancelTween(id)
         releaseHover(id)
     end)
