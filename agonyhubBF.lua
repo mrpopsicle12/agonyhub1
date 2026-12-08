@@ -1262,7 +1262,7 @@ return Library
 end)()
 local Hub = AgonyUI.Create({
     Id = "AgonyHubBloxFruits",
-    Version = "2.0.6",
+    Version = "2.0.7",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
@@ -1300,7 +1300,7 @@ local Quest = {
     NPC = Vector3.new(1051.79785,14.5119333,1557.74255),
     Area = Vector3.new(1114.26172,13.1855764,1590.18359)
 }
-local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5, AttackSpeed = 3}
+local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5, AttackSpeed = 3, FastAttack = false}
 local onFarmChanged
 local setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
     if onFarmChanged then onFarmChanged(value) end
@@ -1323,6 +1323,9 @@ Hub:Dropdown("Main","Farm Height",{"4","5","6","8","10"},"5",function(value)
 end)
 Hub:Toggle("Main","Auto Attack",true,function(value)
     Settings.AutoAttack = value
+end)
+Hub:Toggle("Main","Fast Attack",false,function(value)
+    Settings.FastAttack = value
 end)
 Hub:Dropdown("Main","Attack Speed",{"2","3","4","5","6"},"3",function(value)
     Settings.AttackSpeed = math.clamp(tonumber(value) or 3,2,6)
@@ -1372,46 +1375,75 @@ local function equip(character,humanoid)
         end
     end
 end
+local function attackRate()
+    return Settings.FastAttack and math.min(Settings.AttackSpeed * 2,12) or Settings.AttackSpeed
+end
+local function hubWindowOpen()
+    local node = farmStatus
+    while node and node.Parent do
+        if node.Parent:IsA("ScreenGui") then
+            return node:IsA("GuiObject") and node.Visible
+        end
+        node = node.Parent
+    end
+    return false
+end
 local function releaseAttack(id)
     if not attackPulse or (id and attackPulse.id ~= id) then return end
     local pulse = attackPulse
     attackPulse = nil
-    if pulse.tool and pulse.tool.Parent then
-        pcall(function() pulse.tool:Deactivate() end)
-    end
-    if pulse.virtualUser then
-        pcall(function() pulse.virtualUser:Button1Up(pulse.point,pulse.camera) end)
-    end
+    pcall(pulse.release)
 end
 local function triggerAttack(id,tool,target,method,now)
     releaseAttack(id)
-    local duration = math.min(0.22,0.65 / Settings.AttackSpeed)
-    if method == "M1" then
+    local duration = math.min(0.18,0.55 / attackRate())
+    local release
+    if method == "Tool" then
+        if not tool.Enabled then return false,"cooldown" end
+        local ok = pcall(function() tool:Activate() end)
+        if not ok then return false,"unavailable" end
+        release = function() if tool.Parent then tool:Deactivate() end end
+    else
+        if hubWindowOpen() then return false,"hub open" end
         local camera = workspace.CurrentCamera
-        if camera then
-            local projected,visible = camera:WorldToViewportPoint(target.Position)
-            if visible then
-                local point = Vector2.new(projected.X,projected.Y)
-                local cameraFrame = camera.CFrame
-                local ok,vu = pcall(function()
-                    local service = game:GetService("VirtualUser")
-                    service:Button1Down(point,cameraFrame)
-                    return service
-                end)
-                if ok then
-                    attackPulse = {id=id,virtualUser=vu,point=point,camera=cameraFrame,releaseAt=now+duration}
-                    return true
+        if not camera then return false,"not visible" end
+        local point,visible = camera:WorldToScreenPoint(target.Position)
+        if not visible then return false,"not visible" end
+        local x,y = math.floor(point.X),math.floor(point.Y)
+        if method == "Touch" or method == "Mouse" then
+            local ok,service = pcall(function()
+                local input = game:GetService("VirtualInputManager")
+                if method == "Touch" then
+                    input:SendTouchEvent(991,0,x,y)
+                else
+                    input:SendMouseButtonEvent(x,y,0,true,game,0)
+                end
+                return input
+            end)
+            if not ok then return false,"unavailable" end
+            release = function()
+                if method == "Touch" then
+                    service:SendTouchEvent(991,2,x,y)
+                else
+                    service:SendMouseButtonEvent(x,y,0,false,game,0)
                 end
             end
+        else
+            local projected,onScreen = camera:WorldToViewportPoint(target.Position)
+            if not onScreen then return false,"not visible" end
+            local p = Vector2.new(projected.X,projected.Y)
+            local frame = camera.CFrame
+            local ok,service = pcall(function()
+                local input = game:GetService("VirtualUser")
+                input:Button1Down(p,frame)
+                return input
+            end)
+            if not ok then return false,"unavailable" end
+            release = function() service:Button1Up(p,frame) end
         end
-        return false
     end
-    if not tool.Enabled then return false end
-    local ok = pcall(function() tool:Activate() end)
-    if ok then
-        attackPulse = {id=id,tool=tool,releaseAt=now+duration}
-    end
-    return ok
+    attackPulse = {id=id,release=release,releaseAt=now+duration}
+    return true
 end
 local function releaseHover(id)
     if not hover or (id and hover.id ~= id) then return end
@@ -1551,11 +1583,21 @@ local function farm(id)
     local watched,attempted,counted,previousHealth = {},{},{},{}
     local kills,nextAttack,nextGroup = 0,0,0
     local lastDamage = -math.huge
-    local attackMethod = "Tool"
+    local methods = {"Touch","Mouse","M1","Tool"}
+    local methodIndex = 1
+    local attackMethod = methods[methodIndex]
     local methodStart = os.clock()
     local methodPulses = 0
     local selectedTool = nil
-    local virtualUnavailable = false
+    local function advanceMethod(now)
+        if methodIndex < #methods then
+            methodIndex = methodIndex + 1
+            attackMethod = methods[methodIndex]
+            methodStart = now
+            methodPulses = 0
+            print("[AGONY HUB] Attack method:",attackMethod)
+        end
+    end
     local deadline = os.clock() + 180
     while active(id) and os.clock() < deadline do
         local currentLevel = level()
@@ -1625,7 +1667,8 @@ local function farm(id)
         if tool ~= selectedTool then
             releaseAttack(id)
             selectedTool = tool
-            attackMethod = "Tool"
+            methodIndex = 1
+            attackMethod = methods[methodIndex]
             methodStart = now
             methodPulses = 0
             nextAttack = now
@@ -1637,30 +1680,30 @@ local function farm(id)
             nextAttack = now
             status(attackStatus,not Settings.AutoAttack and "Off" or (not target and "Waiting for target" or "Weapon unavailable"))
         elseif distance <= Settings.FarmHeight + 4 and hover and hover.id == id then
-            if attackMethod == "Tool" and not virtualUnavailable and methodPulses >= 8 and now - math.max(lastDamage,methodStart) >= 3 then
-                attackMethod = "M1"
-                methodStart = now
-                methodPulses = 0
-                print("[AGONY HUB] Tool activation showed no damage; trying M1 input")
+            if methodIndex < #methods and methodPulses >= 8 and now - math.max(lastDamage,methodStart) >= 3 then
+                releaseAttack(id)
+                advanceMethod(now)
             end
+            local rate = attackRate()
+            local method = hubWindowOpen() and "Tool" or attackMethod
+            local interval = 1 / rate
             if now >= nextAttack and not attackPulse then
-                nextAttack = now + 1 / Settings.AttackSpeed
-                if triggerAttack(id,tool,target,attackMethod,now) then
+                nextAttack = now + interval
+                local success,reason = triggerAttack(id,tool,target,method,now)
+                if success and method == attackMethod then
                     methodPulses = methodPulses + 1
-                elseif attackMethod == "M1" then
-                    virtualUnavailable = true
-                    attackMethod = "Tool"
-                    methodStart = now
-                    methodPulses = 0
-                    print("[AGONY HUB] M1 input unavailable; using tool activation")
+                elseif not success and reason == "unavailable" and method == attackMethod then
+                    advanceMethod(now)
                 end
             end
             if now - lastDamage < 3 then
-                status(attackStatus,"Damage observed")
+                status(attackStatus,"Damage observed / "..rate.."/s")
+            elseif hubWindowOpen() and attackMethod ~= "Tool" then
+                status(attackStatus,"Close hub for auto tap")
             elseif methodPulses >= 8 and now - lastDamage >= 3 then
-                status(attackStatus,attackMethod.." - no damage")
+                status(attackStatus,method.." - no damage")
             else
-                status(attackStatus,attackMethod.." / "..Settings.AttackSpeed.."/s")
+                status(attackStatus,method.." / "..rate.."/s")
             end
         else
             releaseAttack(id)
@@ -1680,7 +1723,7 @@ local function farm(id)
         else
             status(farmStatus,"Attacking from fixed point")
         end
-        task.wait(0.05)
+        task.wait(0.02)
     end
     releaseAttack(id)
     cancelTween(id)
