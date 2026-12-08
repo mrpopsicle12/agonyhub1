@@ -1262,7 +1262,7 @@ return Library
 end)()
 local Hub = AgonyUI.Create({
     Id = "AgonyHubBloxFruits",
-    Version = "2.0.2",
+    Version = "2.0.3",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
@@ -1287,6 +1287,7 @@ Hub:Home("Home")
 Hub:Section("Main","First Sea")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local firstSea = game.PlaceId == 2753915549
 local Quest = {
@@ -1300,13 +1301,18 @@ local Quest = {
     Area = Vector3.new(1114.26172,13.1855764,1590.18359)
 }
 local Settings = {AutoFarmLevel = false, AutoAttack = true, BringMobs = true, Weapon = "Melee", FarmHeight = 5}
+local onFarmChanged
+local setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
+    if onFarmChanged then onFarmChanged(value) end
+end)
 local farmStatus = Hub:Label("Main","Farm Status",firstSea and "Ready" or "First Sea only")
 local weaponStatus = Hub:Label("Main","Equipped Weapon","None")
 local groupStatus = Hub:Label("Main","Bring Mobs Status","Idle")
 local killStatus = Hub:Label("Main","Observed Kills","0 / 5")
 local session = 0
 local hover = nil
-local setFarm
+local movement = nil
+local TWEEN_SPEED = 180
 Hub:Dropdown("Main","Select Weapon",{"Melee","Sword","Blox Fruit","Gun"},"Melee",function(value)
     Settings.Weapon = value
 end)
@@ -1388,20 +1394,64 @@ local function holdAbove(id,root,enemyRoot)
     end
     hover.position.Position = enemyRoot.Position + Vector3.new(0,Settings.FarmHeight,0)
 end
-local function walk(id,position,timeout)
-    releaseHover(id)
-    local deadline = os.clock() + timeout
-    while active(id) and os.clock() < deadline do
-        local _,h,r = characterParts()
-        if not r then return false end
-        if (r.Position - position).Magnitude <= 8 then return true end
-        h:MoveTo(position)
-        task.wait(0.35)
+local function cancelTween(id)
+    if not movement or (id and movement.id ~= id) then return end
+    local old = movement
+    movement = nil
+    old.tween:Cancel()
+    old.tween:Destroy()
+end
+local function startTween(id,position)
+    if not active(id) then return end
+    local _,h,r = characterParts()
+    if not r then return end
+    local distance = (r.Position - position).Magnitude
+    if distance <= 3 then
+        cancelTween(id)
+        return
     end
-    return false
+    if movement and movement.id == id and movement.root == r
+        and (movement.position - position).Magnitude <= 3
+        and movement.tween.PlaybackState == Enum.PlaybackState.Playing then
+        return movement
+    end
+    cancelTween()
+    releaseHover(id)
+    h:MoveTo(r.Position)
+    local duration = math.max(0.05,distance / TWEEN_SPEED)
+    local goal = CFrame.new(position) * r.CFrame.Rotation
+    local tween = TweenService:Create(r,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame = goal})
+    local entry = {id = id,root = r,position = position,tween = tween,deadline = os.clock() + duration + 5}
+    movement = entry
+    print("[AGONY HUB] Tween target:",position,"Distance:",math.floor(distance))
+    tween:Play()
+    return entry
+end
+local function travel(id,position)
+    releaseHover(id)
+    if not active(id) then return false end
+    local _,_,r = characterParts()
+    if not r then return false end
+    if (r.Position - position).Magnitude <= 3 then return true end
+    local entry = startTween(id,position)
+    if not entry then return false end
+    while active(id) and movement == entry and os.clock() < entry.deadline do
+        local _,_,root = characterParts()
+        if root ~= entry.root then break end
+        if (root.Position - position).Magnitude <= 3 then
+            cancelTween(id)
+            return true
+        end
+        if entry.tween.PlaybackState ~= Enum.PlaybackState.Playing then break end
+        task.wait(0.08)
+    end
+    local arrived = active(id) and entry.root.Parent and (entry.root.Position - position).Magnitude <= 3
+    if movement == entry then cancelTween(id) end
+    return arrived == true
 end
 local function stop(id,message)
     if id ~= session then return end
+    cancelTween(id)
     releaseHover(id)
     if not Settings.AutoFarmLevel then return end
     Settings.AutoFarmLevel = false
@@ -1411,11 +1461,19 @@ local function stop(id,message)
     end)
 end
 local function requestQuest(id)
-    local npcs = workspace:FindFirstChild("NPCs")
-    if not npcs or not npcs:FindFirstChild("Bandit Quest Giver") then return false,"Quest NPC unavailable" end
-    status(farmStatus,"Walking to quest")
-    if not walk(id,Quest.NPC,30) then return false,"Cannot reach quest" end
+    status(farmStatus,"Tweening to quest")
+    if not travel(id,Quest.NPC) then return false,"Cannot reach quest" end
     if not active(id) then return false,"Stopped" end
+    local deadline = os.clock() + 5
+    local giver
+    repeat
+        local npcs = workspace:FindFirstChild("NPCs")
+        giver = npcs and npcs:FindFirstChild("Bandit Quest Giver")
+        if giver then break end
+        task.wait(0.2)
+    until not active(id) or os.clock() >= deadline
+    if not active(id) then return false,"Stopped" end
+    if not giver then return false,"Quest NPC unavailable" end
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     local remote = remotes and remotes:FindFirstChild("CommF_")
     if not remote or not remote:IsA("RemoteFunction") then return false,"Quest remote unavailable" end
@@ -1436,12 +1494,12 @@ local function farm(id)
     local lv = level()
     if not lv then return stop(id,"Level unavailable") end
     if lv < Quest.MinimumLevel or lv > Quest.MaximumLevel then return stop(id,"Bandit test: Lv. 0-9") end
-    local folder = workspace:FindFirstChild("Enemies")
-    if not folder then return stop(id,"Enemies unavailable") end
     local ok,message = requestQuest(id)
     if not ok then return stop(id,message) end
-    status(farmStatus,"Walking to Bandits")
-    if not walk(id,Quest.Area,30) then return stop(id,"Cannot reach Bandits") end
+    status(farmStatus,"Tweening to Bandits")
+    if not travel(id,Quest.Area + Vector3.new(0,Settings.FarmHeight,0)) then return stop(id,"Cannot reach Bandits") end
+    local folder = workspace:FindFirstChild("Enemies")
+    if not folder then return stop(id,"Enemies unavailable") end
     local watched,attempted,counted = {},{},{}
     local kills,nextAttack,nextWalk,nextGroup = 0,0,0,0
     local deadline = os.clock() + 180
@@ -1492,12 +1550,19 @@ local function farm(id)
         if not target then
             releaseHover(id)
             status(farmStatus,"Waiting for Bandits")
-            if now >= nextWalk then h:MoveTo(Quest.Area); nextWalk = now + 0.5 end
+            if now >= nextWalk then
+                startTween(id,Quest.Area + Vector3.new(0,Settings.FarmHeight,0))
+                nextWalk = now + 0.5
+            end
         elseif distance > 25 then
             releaseHover(id)
-            status(farmStatus,"Approaching Bandit")
-            if now >= nextWalk then h:MoveTo(target.Position); nextWalk = now + 0.5 end
+            status(farmStatus,"Tweening to Bandit")
+            if now >= nextWalk then
+                startTween(id,target.Position + Vector3.new(0,Settings.FarmHeight,0))
+                nextWalk = now + 0.5
+            end
         else
+            cancelTween(id)
             if not hover then h:MoveTo(r.Position) end
             holdAbove(id,r,target)
             local above = target.Position + Vector3.new(0,Settings.FarmHeight,0)
@@ -1517,12 +1582,14 @@ local function farm(id)
         end
         task.wait(0.12)
     end
+    cancelTween(id)
     releaseHover(id)
     if active(id) then stop(id,"Test timeout") end
 end
-setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
+onFarmChanged = function(value)
     session = session + 1
     local id = session
+    cancelTween()
     releaseHover()
     if not value then
         local wasRunning = Settings.AutoFarmLevel
@@ -1546,7 +1613,8 @@ setFarm = Hub:Toggle("Main","Auto Farm Level",false,function(value)
             warn("[AGONY HUB] Farm error:",err)
             stop(id,"Error - check console")
         end
+        cancelTween(id)
         releaseHover(id)
     end)
-end)
+end
 return Hub
