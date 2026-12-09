@@ -20,8 +20,8 @@ if IsAnimePack and not IsMain and not IsDungeon then
     until os.clock()>=deadline
 end
 local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
-print("[AGONY V50] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain and not IsDungeon then warn("[AGONY V50] Unsupported place");return end
+print("[AGONY V51] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V51] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -1280,6 +1280,7 @@ Color = C.blue,
 Thickness = 1.4
 })
 loading.Visible = true
+local started = os.clock()
 local loadingScale = ui("UIScale", loading, {
 Scale = 1
 })
@@ -2625,13 +2626,13 @@ end
 Hub.Home = Hub.Dashboard
 Hub.Pages = pages
 Hub.Theme = C
-local duration = math.max(0, tonumber(options.LoadingTime) or 10)
-local started = os.clock()
+local duration = math.max(0, tonumber(options.LoadingTime) or 3)
 local function finish()
     if not alive or screen.Parent ~= pg then return end
     loading:Destroy()
     float.Visible = true
     if options.OpenOnLoad then window.Visible = true end
+    Hub.LoadingFinishedAt = os.clock()
 end
 if duration == 0 then
     finish()
@@ -2665,7 +2666,7 @@ local Hub = AgonyUI.Create({
     Tabs = IsDungeon and {"Main","Dungeon","Settings"} or {"Home", "Main", "Farm", "Dungeon", "Shop", "Settings"},
     Descriptions = {Main = IsDungeon and "Dungeon session" or "Packs / Upgrades / Gear / Rebirth", Farm = "Auto Steal / Treadmill", Dungeon = "Dungeon selection / entry", Shop = "Aura / Coach", Settings = "Preferences"},
     OpenOnLoad = true,
-    LoadingTime = IsDungeon and 2 or 10,
+    LoadingTime = 3,
     Logo = "",
     LogoURL = "https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",
     UseCustomCommunityIcons = false,
@@ -2874,7 +2875,7 @@ if IsDungeon then
     end
     Hub:Home("Main")
     controller.InstallDungeonMode(Hub)
-    print("[AGONY V50] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    print("[AGONY V51] Dungeon mode ready; PlaceId="..tostring(PlaceId))
     return
 end
 Hub:Home("Home")
@@ -3341,6 +3342,7 @@ end
 addRecoveredFeatures(Hub)
 function controller.InstallDungeon(hub)
     local enabled=false
+    local enabledAt=0
     local selected="Infinity Castle"
     local generation=0
     local nextAttempt=0
@@ -3741,11 +3743,12 @@ function controller.InstallDungeon(hub)
         generation+=1
         nextAttempt=0
         if value then
+            enabledAt=os.clock()
             if setTreadmillToggle then setTreadmillToggle(false) end
             treadmillRequested=false
             stopRun()
             resetBoost()
-            leaveTraining()
+            if hub.LoadingFinishedAt then leaveTraining() end
         end
         status(value and "Enabled" or "Disabled")
         if hub.FlushConfig then hub:FlushConfig() end
@@ -3758,7 +3761,10 @@ function controller.InstallDungeon(hub)
     end
     function controller.DungeonStep()
         if not enabled then return end
+        local loadedAt=hub.LoadingFinishedAt
+        if not loadedAt then status("Waiting for loading screen");return end
         if not leaveTraining() then status("Leaving treadmill");return end
+        if os.clock()<math.max(loadedAt,enabledAt)+3 then status("Waiting 3 seconds before dungeon");return end
         if os.clock()<nextAttempt then return end
         if carrying()~=false then status("Waiting for carrying state to clear");nextAttempt=os.clock()+2;return end
         busy=true
@@ -3767,7 +3773,7 @@ function controller.InstallDungeon(hub)
         if not ok then report("dungeon",err);nextAttempt=os.clock()+10 end
     end
     local trainingConnection=player:GetAttributeChangedSignal("TrainingOnTreadmill"):Connect(function()
-        if enabled and not disposed and isTraining() then
+        if enabled and not disposed and hub.LoadingFinishedAt and isTraining() then
             treadmillRequested=false
             stopRun()
             nextAttempt=0
@@ -3887,4 +3893,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V50 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V51 ready. Config available; Anti AFK defaults to ON.")
