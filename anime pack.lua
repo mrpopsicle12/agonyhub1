@@ -20,8 +20,8 @@ if IsAnimePack and not IsMain and not IsDungeon then
     until os.clock()>=deadline
 end
 local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
-print("[AGONY V49] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain and not IsDungeon then warn("[AGONY V49] Unsupported place");return end
+print("[AGONY V50] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V50] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -676,7 +676,10 @@ local function cycle()
 end
 local function isTraining()
     local value = player:GetAttribute("TrainingOnTreadmill")
-    return value == true or (type(value) == "string" and value:match("^Level[1-9]%d*$") ~= nil)
+    if value==true or type(value)=="number" and value>0 then return true end
+    if type(value)~="string" then return false end
+    value=value:lower():gsub("%s+","")
+    return value~="" and value~="false" and value~="0" and value~="none" and value~="nil" and value~="off" and value~="idle"
 end
 local function resetBoost()
     table.clear(boostSeen)
@@ -832,6 +835,7 @@ local function treadmillDestination(part)
 end
 local function treadmillCycle()
     local hrp = root()
+    if not treadmillRequested or controller.DungeonEnabled and controller.DungeonEnabled() then return end
     if not hrp then publishTreadmill("Waiting for character"); return end
     if hrp ~= treadmillRoot then
         treadmillRoot = hrp
@@ -877,7 +881,7 @@ local function treadmillCycle()
         if distance > CONFIG.TreadmillArrivalRadius then
             publishTreadmill("Running to your treadmill")
             local reached = runTo(target, function()
-                if not treadmillRequested or carrying() ~= false then return false, "state_changed" end
+                if not treadmillRequested or controller.DungeonEnabled and controller.DungeonEnabled() or carrying() ~= false then return false, "state_changed" end
                 if isTraining() then return false, "training_started" end
                 if not ownedTreadmillPart(part) or (treadmillDestination(part).Position - target.Position).Magnitude > 2 then
                     return false, "target_changed"
@@ -908,13 +912,85 @@ local function invoke(group,name,...)
     return pcall(item.InvokeServer,item,...)
 end
 local lastExit=-math.huge
-local function leaveTraining()
-    if not isTraining() then return true end
-    if os.clock()-lastExit>=1.5 then
-        lastExit=os.clock()
-        local item=remote("Treadmill","ExitRequest")
-        if item and item:IsA("RemoteEvent") then pcall(item.FireServer,item) end
+local exitAttempts=0
+local exitPending=false
+local function trainingSeat()
+    local humanoid=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    local seat=humanoid and humanoid.SeatPart
+    return seat and ownedTreadmillPart(seat) and humanoid or nil
+end
+local function nativeTreadmillStop()
+    local gui=player:FindFirstChildOfClass("PlayerGui")
+    if not gui then return nil end
+    local chosen
+    local names={exit=true,exitbutton=true,stop=true,stopbutton=true,leave=true,leavebutton=true,stoptraining=true,exittraining=true,stoptreadmill=true,exittreadmill=true}
+    for _,object in ipairs(gui:GetDescendants()) do
+        if object:IsA("GuiButton") and visibleBoostObject(object,gui) then
+            local n=object.Name:lower():gsub("[^%w]","")
+            local scoped=false
+            local parent=object
+            while parent and parent~=gui do
+                if parent.Name:lower():find("treadmil",1,true) then scoped=true;break end
+                parent=parent.Parent
+            end
+            if scoped then
+                local matched=names[n]==true
+                if not matched then
+                    local function matches(label)
+                        if not (label:IsA("TextLabel") or label:IsA("TextButton")) then return false end
+                        local t=label.Text:lower():gsub("[^%w]","")
+                        return names[t]==true
+                    end
+                    matched=matches(object)
+                    if not matched then
+                        for _,label in ipairs(object:GetDescendants()) do if matches(label) then matched=true;break end end
+                    end
+                end
+                if matched then
+                    if chosen then return nil end
+                    chosen=object
+                end
+            end
+        end
     end
+    return chosen
+end
+local function leaveTraining()
+    local humanoid=trainingSeat()
+    if not isTraining() and not humanoid then exitAttempts=0;return true end
+    if humanoid then humanoid.Sit=false end
+    if os.clock()-lastExit<1.5 or exitPending then return false end
+    lastExit=os.clock()
+    exitAttempts=exitAttempts+1
+    local sent=false
+    if exitAttempts%2==0 then
+        local button=nativeTreadmillStop()
+        if button and type(firesignal)=="function" then sent=pcall(firesignal,button.Activated) end
+        if button and not sent and type(getconnections)=="function" then
+            local ok,connections=pcall(getconnections,button.Activated)
+            if ok and type(connections)=="table" then
+                for _,connection in ipairs(connections) do
+                    if connection.Enabled~=false and type(connection.Fire)=="function" then
+                        sent=pcall(connection.Fire,connection) or sent
+                    end
+                end
+            end
+        end
+    end
+    if not sent then
+        local item=remote("Treadmill","ExitRequest")
+        if item and (item:IsA("RemoteEvent") or item:IsA("UnreliableRemoteEvent")) then
+            sent=pcall(item.FireServer,item)
+        elseif item and item:IsA("RemoteFunction") then
+            exitPending=true
+            task.spawn(function()
+                pcall(item.InvokeServer,item)
+                exitPending=false
+            end)
+            sent=true
+        end
+    end
+    if not sent then report("treadmill_exit","Treadmill exit unavailable; waiting before continuing") end
     return false
 end
 local function ownedPlot()
@@ -2798,7 +2874,7 @@ if IsDungeon then
     end
     Hub:Home("Main")
     controller.InstallDungeonMode(Hub)
-    print("[AGONY V49] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    print("[AGONY V50] Dungeon mode ready; PlaceId="..tostring(PlaceId))
     return
 end
 Hub:Home("Home")
@@ -3543,9 +3619,9 @@ function controller.InstallDungeon(hub)
         local distance=math.clamp((tonumber(radius) or 18)+12,30,75)
         local origin=target.Position
         for _,direction in ipairs({away,Vector3.new(-away.Z,0,away.X),Vector3.new(away.Z,0,-away.X)}) do
-            if not valid(token) or carrying()~=false then return end
+            if not valid(token) or carrying()~=false or not leaveTraining() then return end
             local clear=CFrame.new(Vector3.new(origin.X,hrp.Position.Y,origin.Z)+direction*distance)
-            if runTo(clear,function() return valid(token) and carrying()==false end,3) then break end
+            if runTo(clear,function() return valid(token) and carrying()==false and leaveTraining() end,3) then break end
         end
         task.wait(0.7)
         if valid(token) then
@@ -3569,7 +3645,9 @@ function controller.InstallDungeon(hub)
         if not leaveTraining() then status("Leaving treadmill");return end
         status("Running to "..selected)
         local reached,reason=runTo(portalTarget(tower),function()
-            return valid(token) and carrying()==false
+            if not valid(token) or carrying()~=false then return false end
+            if not leaveTraining() then return false,"treadmill_reentered" end
+            return true
         end,2)
         if not valid(token) or carrying()~=false then return end
         if not reached then status("Portal path unavailable: "..tostring(reason));return end
@@ -3664,7 +3742,10 @@ function controller.InstallDungeon(hub)
         nextAttempt=0
         if value then
             if setTreadmillToggle then setTreadmillToggle(false) end
-            if isTraining() then leaveTraining() end
+            treadmillRequested=false
+            stopRun()
+            resetBoost()
+            leaveTraining()
         end
         status(value and "Enabled" or "Disabled")
         if hub.FlushConfig then hub:FlushConfig() end
@@ -3685,8 +3766,17 @@ function controller.InstallDungeon(hub)
         busy=false
         if not ok then report("dungeon",err);nextAttempt=os.clock()+10 end
     end
+    local trainingConnection=player:GetAttributeChangedSignal("TrainingOnTreadmill"):Connect(function()
+        if enabled and not disposed and isTraining() then
+            treadmillRequested=false
+            stopRun()
+            nextAttempt=0
+            leaveTraining()
+        end
+    end)
     local oldStop=controller.Stop
     function controller.Stop()
+        trainingConnection:Disconnect()
         enabled=false
         generation+=1
         if partyConnection and partyConnection~=true then pcall(function() partyConnection:Disconnect() end) end
@@ -3797,4 +3887,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V49 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V50 ready. Config available; Anti AFK defaults to ON.")
