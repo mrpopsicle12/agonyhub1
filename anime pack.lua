@@ -3,7 +3,7 @@ local GameId,PlaceId=game.GameId,game.PlaceId
 local SourceAttribution="Additional logic references: Tora IsMe / BigFroot / Zinoos hub"
 local IsAnimePack=GameId==10701622575
 local IsMain=IsAnimePack and PlaceId==133151378618377
-local IsDungeon=IsAnimePack and not IsMain and (PlaceId==135412798316370 or PlaceId==123202665987553)
+local IsDungeon=IsAnimePack and not IsMain and (PlaceId==123202665987553 or PlaceId==135412798316370)
 if IsAnimePack and not IsMain and not IsDungeon then
     local deadline=os.clock()+12
     local localPlayer=game:GetService("Players").LocalPlayer
@@ -20,8 +20,8 @@ if IsAnimePack and not IsMain and not IsDungeon then
     until os.clock()>=deadline
 end
 local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
-print("[AGONY V46] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain and not IsDungeon then warn("[AGONY V46] Unsupported place");return end
+print("[AGONY V47] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V47] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -1413,7 +1413,7 @@ index.TextXAlignment=Enum.TextXAlignment.Center
 index.TextColor3 = C.muted
 local tabIcon=addIcon(b,index, (options.TabIcons or {})[name],UDim2.fromOffset(30,30),UDim2.fromOffset(9,6),C.muted)
 local vectorStrokes,vectorLines={},{}
-if name=="Main" or name=="Shop" then
+if name=="Main" or name=="Shop" or name=="Dungeon" then
     index.Visible=false
     local glyph=ui("Frame",b,{Size=UDim2.fromOffset(30,30),Position=UDim2.fromOffset(9,6),BackgroundTransparency=1,BorderSizePixel=0})
     local function outlineRect(x,y,w,h,r)
@@ -1427,6 +1427,16 @@ if name=="Main" or name=="Shop" then
     end
     if name=="Main" then
         for _,xy in ipairs({{4,4},{17,4},{4,17},{17,17}}) do outlineRect(xy[1],xy[2],9,9,2) end
+    elseif name=="Dungeon" then
+        outlineRect(4,10,22,16,3)
+        segment(4,10,9,5)
+        segment(9,5,15,2)
+        segment(15,2,21,5)
+        segment(21,5,26,10)
+        segment(11,26,11,18)
+        segment(11,18,15,14)
+        segment(15,14,19,18)
+        segment(19,18,19,26)
     else
         outlineRect(4,10,22,16,3)
         segment(10,10,10,6)
@@ -2593,7 +2603,8 @@ if IsDungeon then
         local autoDungeon=false
         local selected="Infinity Castle"
         local autoTreadmill=true
-        local autoRestart=true
+        local autoRestart=false
+        local autoApply=false
         local antiAfk=true
         local reduceEffects=false
         local optimizer=false
@@ -2675,16 +2686,18 @@ if IsDungeon then
             if not hrp then return end
             if lastRoot~=hrp then lastRoot=hrp;sentAuto=nil;nextAuto=0;nextTread=0 end
             local now=os.clock()
-            if now>=nextAuto then
+            if (autoRestart or autoApply) and now>=nextAuto then
                 nextAuto=now+6
                 local actual=nativeAuto()
                 if actual==autoRestart then
                     sentAuto=autoRestart
+                    autoApply=false
                 elseif actual~=nil or sentAuto~=autoRestart then
                     local cfg=filters.config("TowerConfig")
                     local key=cfg and cfg.Remote and cfg.Remote.SetAuto or "SetAuto"
                     if fire(key,autoRestart) then
                         sentAuto=autoRestart
+                        if not autoRestart then autoApply=false end
                         status("auto",autoRestart and "Auto ON requested" or "Auto OFF requested")
                     end
                 end
@@ -2727,13 +2740,13 @@ if IsDungeon then
             end
         end
         hub:Section("Dungeon","Dungeon",false)
-        hub:Dropdown("Dungeon","Select Dungeon",{"Infinity Castle","Valley Of The End"},"Infinity Castle",function(value) selected=value end)
+        hub:Dropdown("Dungeon","Select Dungeon",{"Double Dugeons","Infinity Castle","Valley Of The End"},"Infinity Castle",function(value) selected=value end)
         hub:Toggle("Dungeon","Auto Dungeon",false,function(value)
             autoDungeon=value
             if hub.FlushConfig then hub:FlushConfig() end
         end)
         hub:Toggle("Dungeon","Auto Treadmill",true,function(value) autoTreadmill=value;nextTread=0 end)
-        hub:Toggle("Dungeon","Auto Restart",true,function(value) autoRestart=value;nextAuto=0;sentAuto=nil end)
+        hub:Toggle("Dungeon","Auto Restart",false,function(value) autoApply=true;autoRestart=value;nextAuto=0;sentAuto=nil end)
         hub:Section("Settings","Player",false)
         hub:Toggle("Settings","Anti AFK",true,function(value) antiAfk=value end)
         hub:Section("Settings","Visuals",false)
@@ -2780,7 +2793,7 @@ if IsDungeon then
     end
     Hub:Home("Main")
     controller.InstallDungeonMode(Hub)
-    print("[AGONY V46] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    print("[AGONY V47] Dungeon mode ready; PlaceId="..tostring(PlaceId))
     return
 end
 Hub:Home("Home")
@@ -3329,15 +3342,141 @@ function controller.InstallDungeon(hub)
         end)
         if ok then partyConnection=connection or true end
     end
+    local function normalize(value)
+        local name=tostring(value or ""):lower():gsub("%s*%b()",""):gsub("[^%w]","")
+        if name=="doubledungeons" then name="doubledugeons" end
+        return name
+    end
+    local function matches(value)
+        return normalize(value)==normalize(selected)
+    end
+    local function nativeUI()
+        local gui=pg:FindFirstChild("DungeonUi")
+        return gui,gui and gui:FindFirstChild("Holder")
+    end
+    local function visible(object)
+        if not object then return false end
+        while object and object~=pg do
+            if object:IsA("GuiObject") and not object.Visible or object:IsA("ScreenGui") and not object.Enabled then return false end
+            object=object.Parent
+        end
+        return true
+    end
+    local function selectedRow()
+        local _,holder=nativeUI()
+        local list=holder and holder:FindFirstChild("TowerSelection")
+        local rows=list and list:FindFirstChild("ScrollingFrame")
+        if not rows then return nil end
+        local hints={["Double Dugeons"]={"DoubleDugeons","DoubleDungeons","Template"},["Infinity Castle"]={"InfinityCastle"},["Valley Of The End"]={"ValleyOfTheEnd"}}
+        local function isRow(row)
+            if not row then return false end
+            for _,child in ipairs(row:GetChildren()) do
+                if child:IsA("TextLabel") and matches(child.Text) then return true end
+            end
+            return false
+        end
+        for _,name in ipairs(hints[selected] or {}) do
+            local row=rows:FindFirstChild(name)
+            if isRow(row) then return row end
+        end
+        for _,row in ipairs(rows:GetChildren()) do
+            if isRow(row) then return row end
+        end
+    end
     local function dungeonName()
-        local ui=pg:FindFirstChild("DungeonUi")
-        local holder=ui and ui:FindFirstChild("Holder")
-        local selection=holder and holder:FindFirstChild("TowerSelection")
-        local rows=selection and selection:FindFirstChild("ScrollingFrame")
-        local row=rows and rows:FindFirstChild(selected=="Infinity Castle" and "InfinityCastle" or "ValleyOfTheEnd")
+        local row=selectedRow()
         local difficulty=row and row:FindFirstChild("Difficulty")
         if difficulty and difficulty:IsA("TextLabel") and difficulty.Text~="" then return selected.." ("..difficulty.Text..")" end
         return selected
+    end
+    local function buttonText(button)
+        if not button then return "" end
+        local label=button:FindFirstChild("Text")
+        if label and label:IsA("TextLabel") then return label.Text end
+        if button:IsA("TextButton") then return button.Text end
+        for _,child in ipairs(button:GetDescendants()) do
+            if child:IsA("TextLabel") and (child.Text=="View" or child.Text=="Enter") then return child.Text end
+        end
+        return ""
+    end
+    local function playButton(row)
+        if not row then return nil end
+        local play=row:FindFirstChild("Play")
+        if play and play:IsA("GuiButton") then return play end
+        for _,child in ipairs(row:GetDescendants()) do
+            if child:IsA("GuiButton") then
+                local text=buttonText(child)
+                if text=="View" or text=="Enter" then return child end
+            end
+        end
+    end
+    local function activate(button)
+        if not button or not button:IsA("GuiButton") or not visible(button) or type(firesignal)~="function" then return false end
+        return pcall(firesignal,button.Activated)
+    end
+    local function waitUntil(token,seconds,check)
+        local deadline=os.clock()+seconds
+        repeat
+            if not valid(token) then return nil end
+            local value=check()
+            if value then return value end
+            task.wait(0.1)
+        until os.clock()>=deadline
+    end
+    local function nativePartyMatches()
+        if currentParty then
+            return tonumber(currentParty.Leader)==player.UserId and matches(currentParty.Dungeon)
+        end
+        local _,holder=nativeUI()
+        local party=holder and holder:FindFirstChild("PartyFrame")
+        local title=party and party:FindFirstChild("PartyTitle")
+        local name=title and title:IsA("TextLabel") and title.Text:match("|%s*(.+)$")
+        return visible(party) and name~=nil and matches(name)
+    end
+    local function nativeSelect(token)
+        if type(firesignal)~="function" then return "fallback" end
+        local _,holder=nativeUI()
+        local party=holder and holder:FindFirstChild("PartyFrame")
+        if visible(party) then return nativePartyMatches() and "party" or "wrong_party" end
+        local row=waitUntil(token,3,selectedRow)
+        if not row then return "row_missing" end
+        local button=playButton(row)
+        if not button then return "button_missing" end
+        if buttonText(button)=="View" then
+            status("Selecting "..selected)
+            if not activate(button) then return "fallback" end
+            button=waitUntil(token,4,function()
+                local candidate=playButton(selectedRow())
+                if candidate and buttonText(candidate)=="Enter" then return candidate end
+            end)
+            if not button then return "view_timeout" end
+        end
+        if not valid(token) or buttonText(button)~="Enter" then return "enter_unavailable" end
+        status("Entering selection: "..selected)
+        if not activate(button) then return "fallback" end
+        local result=waitUntil(token,5,function()
+            local _,h=nativeUI()
+            if not h then return nil end
+            local team=h:FindFirstChild("TeamFrame",true)
+            if visible(team) then return "team" end
+            if visible(h:FindFirstChild("PartyFrame")) then return "party" end
+        end)
+        if result=="team" then
+            local _,h=nativeUI()
+            local team=h and h:FindFirstChild("TeamFrame",true)
+            if not activate(team and team:FindFirstChild("EquipBest")) then return "equip_missing" end
+            status("Equipping best team")
+            task.wait(0.6)
+            if not valid(token) or not activate(team:FindFirstChild("Continue")) then return "continue_missing" end
+            result=waitUntil(token,8,function()
+                local _,newHolder=nativeUI()
+                local p=newHolder and newHolder:FindFirstChild("PartyFrame")
+                if visible(p) and nativePartyMatches() then return "party" end
+            end)
+        end
+        if result~="party" then return "selection_timeout" end
+        if not waitUntil(token,3,nativePartyMatches) then return "wrong_party" end
+        return "party"
     end
     local function portalTarget(tower)
         local path=tower.Portal and tower.Portal.Pad and tower.Portal.Pad.Path
@@ -3351,9 +3490,62 @@ function controller.InstallDungeon(hub)
             elseif node and node:IsA("Model") then found=node.PrimaryPart end
         end
         if found then
-            return CFrame.new(found.Position+Vector3.new(0,math.min(found.Size.Y/2,3),0))
+            local fraction=tonumber(tower.Portal.Pad.RadiusOfWidth) or 0.48
+            return CFrame.new(found.Position+Vector3.new(0,math.min(found.Size.Y/2,3),0)),math.max(found.Size.X,found.Size.Z)*fraction
         end
-        return destination
+        return destination,18
+    end
+    local function recover(token,tower,reason)
+        if not valid(token) then return end
+        status("Recovery: "..tostring(reason))
+        if currentParty and (tonumber(currentParty.Leader)~=player.UserId or not matches(currentParty.Dungeon) or type(currentParty.Members)=="table" and #currentParty.Members>1) then
+            status("Existing party detected; waiting")
+            nextAttempt=os.clock()+10
+            return
+        end
+        local _,holder=nativeUI()
+        local closed=false
+        if holder then
+            local party=holder:FindFirstChild("PartyFrame")
+            local team=holder:FindFirstChild("TeamFrame",true)
+            local list=holder:FindFirstChild("TowerSelection")
+            local frame=visible(party) and currentParty and party or visible(team) and team or visible(list) and list
+            local header=frame and frame:FindFirstChild("Header")
+            closed=activate(header and header:FindFirstChild("Close"))
+            task.wait(0.4)
+        end
+        if not valid(token) then return end
+        if not closed and currentParty and type(currentParty.Members)=="table" and #currentParty.Members==1 and tonumber(currentParty.Leader)==player.UserId and matches(currentParty.Dungeon) then
+            local _,_,_,_,_,remotes=modules()
+            local rc=tower.Party.Remote
+            if remotes and rc.Leave then
+                pcall(function() remotes.Get(rc.Namespace,rc.Leave):Fire() end)
+                task.wait(0.3)
+            end
+        end
+        local hrp=root()
+        if not hrp then return end
+        local target,radius=portalTarget(tower)
+        local delta=hrp.Position-target.Position
+        local away=Vector3.new(delta.X,0,delta.Z)
+        if away.Magnitude<1 then
+            local look=hrp.CFrame.LookVector
+            away=Vector3.new(-look.X,0,-look.Z)
+        end
+        if away.Magnitude<0.01 then away=Vector3.new(1,0,0) end
+        away=away.Unit
+        local distance=math.clamp((tonumber(radius) or 18)+12,30,75)
+        local origin=target.Position
+        for _,direction in ipairs({away,Vector3.new(-away.Z,0,away.X),Vector3.new(away.Z,0,-away.X)}) do
+            if not valid(token) or carrying()~=false then return end
+            local clear=CFrame.new(Vector3.new(origin.X,hrp.Position.Y,origin.Z)+direction*distance)
+            if runTo(clear,function() return valid(token) and carrying()==false end,3) then break end
+        end
+        task.wait(0.7)
+        if valid(token) then
+            status("Recovery: returning to selected dungeon")
+            nextAttempt=os.clock()+0.4
+        end
     end
     local function step(token)
         nextAttempt=os.clock()+3
@@ -3366,8 +3558,7 @@ function controller.InstallDungeon(hub)
         if not open then status("Waiting for portal");return end
         local minimum=tonumber(tower.Portal.MinimumSpeed) or 0
         if minimum>0 and (leaderboardSpeed() or 0)<minimum then status("Not enough speed");return end
-        local team=eligibleTeam(tower,pd,towerUtil)
-        if not team or #team==0 then status("No eligible dungeon units");nextAttempt=os.clock()+10;return end
+        local team
         if not valid(token) then return end
         if not leaveTraining() then status("Leaving treadmill");return end
         status("Running to "..selected)
@@ -3385,27 +3576,43 @@ function controller.InstallDungeon(hub)
             task.wait(0.1)
         until os.clock()>=uiDeadline
         local label=dungeonName()
-        if currentParty then
-            if tonumber(currentParty.Leader)~=player.UserId or currentParty.Dungeon~=label then status("Finish existing party first");return end
+        local native=nativeSelect(token)
+        if not valid(token) then return end
+        if native=="party" then
+            if not nativePartyMatches() then recover(token,tower,"Wrong party");return end
+        elseif native~="fallback" then
+            recover(token,tower,native)
+            return
         end
-        status("Selecting best units")
-        if not request(remotes,rc,"SetTeam",team) then nextAttempt=os.clock()+10;return end
-        if not valid(token) then return end
-        task.wait(0.55)
-        if not valid(token) then return end
-        if not currentParty then
-            status("Opening "..label)
-            local revision=partyRevision
-            local result=request(remotes,rc,"Open",label)
-            if not result or type(result.Party)~="table" then nextAttempt=os.clock()+15;return end
-            if partyRevision==revision or not currentParty then currentParty=result.Party end
+        if native=="fallback" then
+            team=eligibleTeam(tower,pd,towerUtil)
+            if not team or #team==0 then status("No eligible dungeon units");nextAttempt=os.clock()+10;return end
+            if currentParty then
+                if tonumber(currentParty.Leader)~=player.UserId or not matches(currentParty.Dungeon) then status("Finish existing party first");return end
+            end
+            status("Selecting best units")
+            if not request(remotes,rc,"SetTeam",team) then recover(token,tower,"Team refused");return end
+            if not valid(token) then return end
+            task.wait(0.55)
+            if not valid(token) then return end
+            if not currentParty then
+                status("Opening "..label)
+                local revision=partyRevision
+                local result=request(remotes,rc,"Open",label)
+                if not result or type(result.Party)~="table" then recover(token,tower,"Open refused");return end
+                if partyRevision==revision or not currentParty then currentParty=result.Party end
+            end
         end
         if not valid(token) then return end
         local deadline=os.clock()+10
         local resentTeam=false
         repeat
-            if not valid(token) or not currentParty then return end
-            if tonumber(currentParty.Leader)~=player.UserId or currentParty.Dungeon~=label then status("Party changed");return end
+            if not valid(token) then return end
+            if not currentParty then
+                if native=="party" and nativePartyMatches() then break end
+                recover(token,tower,"Missing party state");return
+            end
+            if tonumber(currentParty.Leader)~=player.UserId or not matches(currentParty.Dungeon) then status("Party changed");return end
             local members=currentParty.Members
             local ready=type(members)=="table" and #members>0
             if ready then
@@ -3414,26 +3621,33 @@ function controller.InstallDungeon(hub)
                         ready=false
                         if not resentTeam and tonumber(member.UserId)==player.UserId then
                             resentTeam=true
-                            request(remotes,rc,"SetTeam",team)
+                            team=team or eligibleTeam(tower,pd,towerUtil)
+                            if team and #team>0 then request(remotes,rc,"SetTeam",team) end
                         end
                     end
                 end
             end
             if ready then break end
-            if os.clock()>=deadline then status("Waiting for party members");nextAttempt=os.clock()+10;return end
+            if os.clock()>=deadline then recover(token,tower,"Party readiness timeout");return end
             task.wait(0.25)
         until false
         if not valid(token) then return end
         status("Entering "..label)
         if hub.FlushConfig and not hub:FlushConfig() then status("Config save failed; entry remains enabled") end
-        if not request(remotes,rc,"Start") then nextAttempt=os.clock()+15;return end
+        if currentParty then
+            if not request(remotes,rc,"Start") then recover(token,tower,"Start refused");return end
+        else
+            local _,h=nativeUI()
+            local party=h and h:FindFirstChild("PartyFrame")
+            if not nativePartyMatches() or not activate(party and party:FindFirstChild("Start")) then recover(token,tower,"Start button unavailable");return end
+        end
         status("Waiting for dungeon teleport")
         local teleportDeadline=os.clock()+35
         while valid(token) and os.clock()<teleportDeadline do task.wait(0.5) end
-        if valid(token) then status("Teleport not confirmed; retry later");nextAttempt=os.clock()+30 end
+        if valid(token) then recover(token,tower,"Teleport not confirmed") end
     end
     hub:Section("Dungeon","Dungeon",false)
-    hub:Dropdown("Dungeon","Select Dungeon",{"Infinity Castle","Valley Of The End"},"Infinity Castle",function(value)
+    hub:Dropdown("Dungeon","Select Dungeon",{"Double Dugeons","Infinity Castle","Valley Of The End"},"Infinity Castle",function(value)
         selected=value
         generation+=1
         nextAttempt=0
@@ -3446,7 +3660,7 @@ function controller.InstallDungeon(hub)
         if hub.FlushConfig then hub:FlushConfig() end
     end)
     hub:Toggle("Dungeon","Auto Treadmill",true,function() end)
-    hub:Toggle("Dungeon","Auto Restart",true,function() end)
+    hub:Toggle("Dungeon","Auto Restart",false,function() end)
     function controller.DungeonEnabled()
         return enabled
     end
@@ -3573,4 +3787,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V46 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V47 ready. Config available; Anti AFK defaults to ON.")
