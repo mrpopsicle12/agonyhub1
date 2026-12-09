@@ -3,11 +3,25 @@ local GameId,PlaceId=game.GameId,game.PlaceId
 local SourceAttribution="Additional logic references: Tora IsMe / BigFroot / Zinoos hub"
 local IsAnimePack=GameId==10701622575
 local IsMain=IsAnimePack and PlaceId==133151378618377
-local IsDungeonCandidate=IsAnimePack and PlaceId==135412798316370
-local IsInfinityCastleCandidate=IsAnimePack and PlaceId==123202665987553
-local PlaceLabel=IsMain and "Main Game" or IsDungeonCandidate and "Double Dungeon (candidate)" or IsInfinityCastleCandidate and "Infinity Castle (candidate)" or IsAnimePack and "Unknown sub-place" or "Unsupported universe"
-print("[AGONY V45] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain then warn("[AGONY V45] Main-place features disabled; sub-place bindings unverified");return end
+local IsDungeon=IsAnimePack and not IsMain and (PlaceId==135412798316370 or PlaceId==123202665987553)
+if IsAnimePack and not IsMain and not IsDungeon then
+    local deadline=os.clock()+12
+    local localPlayer=game:GetService("Players").LocalPlayer
+    repeat
+        local char=localPlayer and localPlayer.Character
+        local hrp=char and char:FindFirstChild("HumanoidRootPart")
+        local replicated=game:GetService("ReplicatedStorage")
+        local remotes=replicated:FindFirstChild("Remotes")
+        local towers=remotes and remotes:FindFirstChild("Towers")
+        local active=workspace:GetAttribute("DungeonSince")~=nil or localPlayer and localPlayer:GetAttribute("DungeonSince")~=nil
+        local inArena=hrp and hrp.Position.Y>450 and math.abs(hrp.Position.Z-15000)<2000
+        if towers and towers:FindFirstChild("Treadmill") and (active or inArena) then IsDungeon=true;break end
+        task.wait(0.25)
+    until os.clock()>=deadline
+end
+local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
+print("[AGONY V46] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V46] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -2197,6 +2211,8 @@ function Hub:InstallConfig()
     local indexPath=folder.."/_profiles.json"
     local controls=self.ConfigControls
     local autoLoad,restoring,ready=false,false,false
+    local retained={}
+    local resetHidden=false
     local generation=0
     local page=pageFor("Settings")
     local function order(row,n) row.LayoutOrder=n;return row end
@@ -2254,6 +2270,13 @@ function Hub:InstallConfig()
     end
     local function snapshot()
         local values={}
+        if not resetHidden then
+            local prior=readJson(folder.."/"..cleanName(nameBox.Text)..".json")
+            if prior and prior.Game=="Steal an Anime Pack" and type(prior.Values)=="table" then
+                for key,value in pairs(prior.Values) do values[key]=value end
+            end
+            for key,value in pairs(retained) do values[key]=value end
+        end
         for _,entry in ipairs(controls) do values[entry.key]=entry.get() end
         return {Game="Steal an Anime Pack",Version=1,ConfigName=cleanName(nameBox.Text),AutoLoad=autoLoad,Values=values}
     end
@@ -2291,8 +2314,11 @@ function Hub:InstallConfig()
         if not table.find(list,data.ConfigName) then list[#list+1]=data.ConfigName end
         writeJson(indexPath,list)
         saveMeta()
+        retained=table.clone(data.Values)
+        resetHidden=false
         return true
     end
+    self.FlushConfig=function() if autoLoad and ready and not restoring then return saveCurrent() end return true end
     local setAuto
     local function scheduleSave()
         if not ready or not autoLoad or restoring then return end
@@ -2331,6 +2357,8 @@ function Hub:InstallConfig()
         for _,entry in ipairs(controls) do
             if desired[entry.key]~=nil and entry.get()~=desired[entry.key] then return false,"CHECK SETTINGS" end
         end
+        retained=useDefaults and {} or table.clone(data.Values)
+        resetHidden=useDefaults==true
         return true,"APPLIED"
     end
     setAuto=toggle(autoRow,function(value)
@@ -2542,15 +2570,15 @@ for _, gui in ipairs(pg:GetChildren()) do
 end
 local Hub = AgonyUI.Create({
     Id = "AgonyHubUI",
-    Version = "STEAL AN ANIME PACK",
+    Version = IsDungeon and "DUNGEON" or "STEAL AN ANIME PACK",
     Developer = "mrpopsicle12",
     HideUsername = true,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
     TikTokURL = "https://www.tiktok.com/@mrpopscle12?is_from_webapp=1&sender_device=pc",
-    Tabs = {"Home", "Main", "Farm", "Dungeon", "Shop", "Settings"},
-    Descriptions = {Main = "Packs / Upgrades / Gear / Rebirth", Farm = "Auto Steal / Treadmill", Dungeon = "Dungeon selection / entry", Shop = "Aura / Coach", Settings = "Preferences"},
+    Tabs = IsDungeon and {"Main","Dungeon","Settings"} or {"Home", "Main", "Farm", "Dungeon", "Shop", "Settings"},
+    Descriptions = {Main = IsDungeon and "Dungeon session" or "Packs / Upgrades / Gear / Rebirth", Farm = "Auto Steal / Treadmill", Dungeon = "Dungeon selection / entry", Shop = "Aura / Coach", Settings = "Preferences"},
     OpenOnLoad = true,
-    LoadingTime = 10,
+    LoadingTime = IsDungeon and 2 or 10,
     Logo = "",
     LogoURL = "https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",
     UseCustomCommunityIcons = false,
@@ -2560,6 +2588,201 @@ local Hub = AgonyUI.Create({
         Settings = "rbxassetid://10734950309",
     },
 })
+if IsDungeon then
+    function controller.InstallDungeonMode(hub)
+        local autoDungeon=false
+        local selected="Infinity Castle"
+        local autoTreadmill=true
+        local autoRestart=true
+        local antiAfk=true
+        local reduceEffects=false
+        local optimizer=false
+        local nextTread=0
+        local nextAuto=0
+        local sentAuto
+        local lastRoot
+        local messages={}
+        local savedEffects=setmetatable({},{__mode="k"})
+        local signals={}
+        local function status(key,value)
+            if messages[key]~=value then messages[key]=value;print("[AGONY Dungeon] "..value) end
+        end
+        local function fire(name,...)
+            local item=remote("Towers",name)
+            if not item or not (item:IsA("RemoteEvent") or item:IsA("UnreliableRemoteEvent")) then
+                status(name,"Missing Towers."..name)
+                return false
+            end
+            local ok,err=pcall(item.FireServer,item,...)
+            if not ok then report("dungeon_"..name,err) end
+            return ok
+        end
+        local function nativeAuto()
+            local own=pg:FindFirstChild("AgonyHubUI")
+            for _,object in ipairs(pg:GetDescendants()) do
+                if (not own or not object:IsDescendantOf(own)) and (object:IsA("TextLabel") or object:IsA("TextButton")) then
+                    local value=object.Text:upper():gsub("%s+","")
+                    if value=="AUTO:ON" or value=="AUTO:OFF" then
+                        local visible=true
+                        local parent=object
+                        while parent and parent~=pg do
+                            if parent:IsA("GuiObject") and not parent.Visible or parent:IsA("ScreenGui") and not parent.Enabled then visible=false;break end
+                            parent=parent.Parent
+                        end
+                        if visible then return value=="AUTO:ON" end
+                    end
+                end
+            end
+        end
+        local function treadmillActive(cfg)
+            local attr=cfg.Attributes and cfg.Attributes.Running
+            if type(attr)=="string" and player:GetAttribute(attr) then return true end
+            local folder=type(cfg.WorldFolder)=="string" and workspace:FindFirstChild(cfg.WorldFolder)
+            return folder and folder:FindFirstChild("Treadmill_"..player.UserId)~=nil or false
+        end
+        local function placement(hrp,cfg)
+            local setting=cfg.Placement
+            if type(setting)~="table" then return nil end
+            local distance=tonumber(setting.Distance)
+            local clearance=tonumber(setting.ClearanceStuds)
+            local height=tonumber(setting.RayHeight)
+            local depth=tonumber(setting.RayDepth)
+            if not (distance and clearance and height and depth) then return nil end
+            local params=RaycastParams.new()
+            params.FilterType=Enum.RaycastFilterType.Exclude
+            local excluded={}
+            local folder=type(cfg.WorldFolder)=="string" and workspace:FindFirstChild(cfg.WorldFolder)
+            if folder then excluded[#excluded+1]=folder end
+            for _,other in ipairs(Players:GetPlayers()) do
+                if other.Character then excluded[#excluded+1]=other.Character end
+            end
+            params.FilterDescendantsInstances=excluded
+            local look=hrp.CFrame.LookVector
+            look=Vector3.new(look.X,0,look.Z)
+            look=look.Magnitude>0.01 and look.Unit or Vector3.new(0,0,-1)
+            local side=look:Cross(Vector3.yAxis)
+            for _,direction in ipairs({look,side,-side,-look}) do
+                local ahead=direction*(distance+clearance)
+                if not workspace:Raycast(hrp.Position,ahead,params) then
+                    local origin=hrp.Position+direction*distance+Vector3.new(0,height,0)
+                    local hit=workspace:Raycast(origin,Vector3.new(0,-height-depth,0),params)
+                    if hit and hit.Normal.Y>0.7 and math.abs(hit.Position.Y-hrp.Position.Y)<10 then return hit.Position,look end
+                end
+            end
+        end
+        local function step()
+            local hrp=root()
+            if not hrp then return end
+            if lastRoot~=hrp then lastRoot=hrp;sentAuto=nil;nextAuto=0;nextTread=0 end
+            local now=os.clock()
+            if now>=nextAuto then
+                nextAuto=now+6
+                local actual=nativeAuto()
+                if actual==autoRestart then
+                    sentAuto=autoRestart
+                elseif actual~=nil or sentAuto~=autoRestart then
+                    local cfg=filters.config("TowerConfig")
+                    local key=cfg and cfg.Remote and cfg.Remote.SetAuto or "SetAuto"
+                    if fire(key,autoRestart) then
+                        sentAuto=autoRestart
+                        status("auto",autoRestart and "Auto ON requested" or "Auto OFF requested")
+                    end
+                end
+            end
+            if autoTreadmill and now>=nextTread then
+                nextTread=now+6
+                local cfg=filters.config("DungeonTreadmillConfig")
+                if not cfg then status("treadmill","DungeonTreadmillConfig not loaded");return end
+                if treadmillActive(cfg) then status("treadmill","Treadmill active");return end
+                local position,look=placement(hrp,cfg)
+                if not position then status("treadmill","Waiting for clear treadmill space");return end
+                if fire("Treadmill",{Position=position,Look=look}) then status("treadmill","Treadmill placement requested") end
+            end
+        end
+        local function pulse()
+            if disposed or not antiAfk then return end
+            pcall(function()
+                local virtual=game:GetService("VirtualUser")
+                virtual:CaptureController()
+                virtual:ClickButton2(Vector2.new(-1,-1))
+            end)
+        end
+        local basic={ParticleEmitter=true,Trail=true,Beam=true}
+        local extra={Smoke=true,Fire=true,Sparkles=true,PointLight=true,SpotLight=true,SurfaceLight=true,BloomEffect=true,SunRaysEffect=true,DepthOfFieldEffect=true}
+        local function effect(object)
+            if (reduceEffects or optimizer) and basic[object.ClassName] or optimizer and extra[object.ClassName] then
+                if savedEffects[object]==nil then
+                    local ok,value=pcall(function() return object.Enabled end)
+                    if ok then savedEffects[object]=value;object.Enabled=false end
+                end
+            end
+        end
+        local function refreshEffects()
+            for object,value in pairs(savedEffects) do
+                if object.Parent then pcall(function() object.Enabled=value end) end
+            end
+            table.clear(savedEffects)
+            if reduceEffects or optimizer then
+                for _,object in ipairs(workspace:GetDescendants()) do effect(object) end
+            end
+        end
+        hub:Section("Dungeon","Dungeon",false)
+        hub:Dropdown("Dungeon","Select Dungeon",{"Infinity Castle","Valley Of The End"},"Infinity Castle",function(value) selected=value end)
+        hub:Toggle("Dungeon","Auto Dungeon",false,function(value)
+            autoDungeon=value
+            if hub.FlushConfig then hub:FlushConfig() end
+        end)
+        hub:Toggle("Dungeon","Auto Treadmill",true,function(value) autoTreadmill=value;nextTread=0 end)
+        hub:Toggle("Dungeon","Auto Restart",true,function(value) autoRestart=value;nextAuto=0;sentAuto=nil end)
+        hub:Section("Settings","Player",false)
+        hub:Toggle("Settings","Anti AFK",true,function(value) antiAfk=value end)
+        hub:Section("Settings","Visuals",false)
+        hub:Toggle("Settings","Reduce Visual Effects",false,function(value) reduceEffects=value;refreshEffects() end)
+        hub:Toggle("Settings","Optimizer",false,function(value) optimizer=value;refreshEffects() end)
+        hub:Toggle("Settings","No Camera Shake",false,function(value)
+            local ok,result=invoke("Settings","Update",{Id="CameraShake",Value=not value})
+            if not ok then status("shake","Camera shake setting unavailable") end
+        end)
+        signals[#signals+1]=player.Idled:Connect(pulse)
+        signals[#signals+1]=workspace.DescendantAdded:Connect(function(object)
+            if not disposed then pcall(effect,object) end
+        end)
+        local oldStop=controller.Stop
+        function controller.Stop()
+            if disposed then return end
+            oldStop()
+            for _,connection in ipairs(signals) do connection:Disconnect() end
+            reduceEffects=false
+            optimizer=false
+            refreshEffects()
+        end
+        hub:Button("Settings","Unload UI","UNLOAD",function()
+            controller.Stop()
+            hub:Destroy()
+        end)
+        local scene=pg:FindFirstChild("AgonyHubUI")
+        if scene then scene.Destroying:Connect(controller.Stop) end
+        hub:InstallConfig()
+        hub:ShowTab("Main")
+        task.spawn(function()
+            while not disposed do
+                local ok,err=pcall(step)
+                if not ok then report("dungeon_mode",err) end
+                task.wait(0.5)
+            end
+        end)
+        task.spawn(function()
+            while not disposed do
+                task.wait(240)
+                pulse()
+            end
+        end)
+    end
+    Hub:Home("Main")
+    controller.InstallDungeonMode(Hub)
+    print("[AGONY V46] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    return
+end
 Hub:Home("Home")
 Hub:Section("Farm", "Auto Steal", false)
 local setStealToggle, setTreadmillToggle, setPlaceToggle
@@ -3029,6 +3252,7 @@ function controller.InstallDungeon(hub)
     local busy=false
     local cache={}
     local currentParty
+    local partyRevision=0
     local partyConnection
     local lastMessage
     local destination=CFrame.new(1181.24451,69.864151,-514.314758,-0.261279941,5.24622228e-05,-0.965263367,-5.24622228e-05,1,6.85507694e-05,0.965263367,6.85507694e-05,-0.261279941)
@@ -3099,6 +3323,7 @@ function controller.InstallDungeon(hub)
         local ok,connection=pcall(function()
             return remotes.Get(rc.Namespace,rc.Update):Connect(function(party)
                 if disposed then return end
+                partyRevision+=1
                 currentParty=type(party)=="table" and party or nil
             end)
         end)
@@ -3113,6 +3338,22 @@ function controller.InstallDungeon(hub)
         local difficulty=row and row:FindFirstChild("Difficulty")
         if difficulty and difficulty:IsA("TextLabel") and difficulty.Text~="" then return selected.." ("..difficulty.Text..")" end
         return selected
+    end
+    local function portalTarget(tower)
+        local path=tower.Portal and tower.Portal.Pad and tower.Portal.Pad.Path
+        local found
+        if type(path)=="table" and type(path[1])=="string" then
+            local node=workspace:FindFirstChild(path[1],true)
+            for index=2,#path do
+                node=node and node:FindFirstChild(path[index])
+            end
+            if node and node:IsA("BasePart") then found=node
+            elseif node and node:IsA("Model") then found=node.PrimaryPart end
+        end
+        if found then
+            return CFrame.new(found.Position+Vector3.new(0,math.min(found.Size.Y/2,3),0))
+        end
+        return destination
     end
     local function step(token)
         nextAttempt=os.clock()+3
@@ -3130,12 +3371,19 @@ function controller.InstallDungeon(hub)
         if not valid(token) then return end
         if not leaveTraining() then status("Leaving treadmill");return end
         status("Running to "..selected)
-        local reached,reason=runTo(destination,function()
+        local reached,reason=runTo(portalTarget(tower),function()
             return valid(token) and carrying()==false
         end,2)
         if not valid(token) or carrying()~=false then return end
         if not reached then status("Portal path unavailable: "..tostring(reason));return end
         if not dungeon.GetPortal(clock.Now()) then status("Portal closed");return end
+        local uiDeadline=os.clock()+2
+        repeat
+            if not valid(token) then return end
+            local dungeonUI=pg:FindFirstChild("DungeonUi")
+            if dungeonUI and dungeonUI:IsA("ScreenGui") and dungeonUI.Enabled then break end
+            task.wait(0.1)
+        until os.clock()>=uiDeadline
         local label=dungeonName()
         if currentParty then
             if tonumber(currentParty.Leader)~=player.UserId or currentParty.Dungeon~=label then status("Finish existing party first");return end
@@ -3143,16 +3391,18 @@ function controller.InstallDungeon(hub)
         status("Selecting best units")
         if not request(remotes,rc,"SetTeam",team) then nextAttempt=os.clock()+10;return end
         if not valid(token) then return end
-        task.wait(0.7)
+        task.wait(0.55)
         if not valid(token) then return end
         if not currentParty then
             status("Opening "..label)
+            local revision=partyRevision
             local result=request(remotes,rc,"Open",label)
             if not result or type(result.Party)~="table" then nextAttempt=os.clock()+15;return end
-            currentParty=result.Party
+            if partyRevision==revision or not currentParty then currentParty=result.Party end
         end
         if not valid(token) then return end
-        local deadline=os.clock()+8
+        local deadline=os.clock()+10
+        local resentTeam=false
         repeat
             if not valid(token) or not currentParty then return end
             if tonumber(currentParty.Leader)~=player.UserId or currentParty.Dungeon~=label then status("Party changed");return end
@@ -3160,7 +3410,13 @@ function controller.InstallDungeon(hub)
             local ready=type(members)=="table" and #members>0
             if ready then
                 for _,member in ipairs(members) do
-                    if member.Ready==false then ready=false;break end
+                    if member.Ready==false then
+                        ready=false
+                        if not resentTeam and tonumber(member.UserId)==player.UserId then
+                            resentTeam=true
+                            request(remotes,rc,"SetTeam",team)
+                        end
+                    end
                 end
             end
             if ready then break end
@@ -3169,6 +3425,7 @@ function controller.InstallDungeon(hub)
         until false
         if not valid(token) then return end
         status("Entering "..label)
+        if hub.FlushConfig and not hub:FlushConfig() then status("Config save failed; entry remains enabled") end
         if not request(remotes,rc,"Start") then nextAttempt=os.clock()+15;return end
         status("Waiting for dungeon teleport")
         local teleportDeadline=os.clock()+35
@@ -3186,7 +3443,10 @@ function controller.InstallDungeon(hub)
         generation+=1
         nextAttempt=0
         status(value and "Enabled" or "Disabled")
+        if hub.FlushConfig then hub:FlushConfig() end
     end)
+    hub:Toggle("Dungeon","Auto Treadmill",true,function() end)
+    hub:Toggle("Dungeon","Auto Restart",true,function() end)
     function controller.DungeonEnabled()
         return enabled
     end
@@ -3313,4 +3573,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V45 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V46 ready. Config available; Anti AFK defaults to ON.")
