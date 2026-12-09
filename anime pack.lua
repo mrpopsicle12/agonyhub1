@@ -20,8 +20,8 @@ if IsAnimePack and not IsMain and not IsDungeon then
     until os.clock()>=deadline
 end
 local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
-print("[AGONY V47] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain and not IsDungeon then warn("[AGONY V47] Unsupported place");return end
+print("[AGONY V48] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V48] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -2089,13 +2089,13 @@ local function pageFor(name)
     return assert(pages[name], "Unknown tab: " .. tostring(name))
 end
 Hub.ConfigControls={}
-function Hub:Toggle(tab,name,default,callback)
+function Hub:Toggle(tab,name,default,callback,configKey)
     local set,get=toggle(card(pageFor(tab),name),function(value)
         if callback then callback(value) end
         if self.ConfigChanged then self.ConfigChanged() end
     end)
     if default==true then set(true) end
-    table.insert(self.ConfigControls,{key=tab.."/"..name,kind="toggle",default=default==true,get=get,set=set,valid=function(v) return type(v)=="boolean" end})
+    table.insert(self.ConfigControls,{key=configKey or tab.."/"..name,kind="toggle",default=default==true,get=get,set=set,valid=function(v) return type(v)=="boolean" end})
     return set
 end
 function Hub:Button(tab, name, text, callback)
@@ -2600,8 +2600,6 @@ local Hub = AgonyUI.Create({
 })
 if IsDungeon then
     function controller.InstallDungeonMode(hub)
-        local autoDungeon=false
-        local selected="Infinity Castle"
         local autoTreadmill=true
         local autoRestart=false
         local autoApply=false
@@ -2740,13 +2738,8 @@ if IsDungeon then
             end
         end
         hub:Section("Dungeon","Dungeon",false)
-        hub:Dropdown("Dungeon","Select Dungeon",{"Double Dugeons","Infinity Castle","Valley Of The End"},"Infinity Castle",function(value) selected=value end)
-        hub:Toggle("Dungeon","Auto Dungeon",false,function(value)
-            autoDungeon=value
-            if hub.FlushConfig then hub:FlushConfig() end
-        end)
         hub:Toggle("Dungeon","Auto Treadmill",true,function(value) autoTreadmill=value;nextTread=0 end)
-        hub:Toggle("Dungeon","Auto Restart",false,function(value) autoApply=true;autoRestart=value;nextAuto=0;sentAuto=nil end)
+        hub:Toggle("Dungeon","Auto Mode",false,function(value) autoApply=true;autoRestart=value;nextAuto=0;sentAuto=nil end,"Dungeon/Auto Restart")
         hub:Section("Settings","Player",false)
         hub:Toggle("Settings","Anti AFK",true,function(value) antiAfk=value end)
         hub:Section("Settings","Visuals",false)
@@ -2793,7 +2786,7 @@ if IsDungeon then
     end
     Hub:Home("Main")
     controller.InstallDungeonMode(Hub)
-    print("[AGONY V47] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    print("[AGONY V48] Dungeon mode ready; PlaceId="..tostring(PlaceId))
     return
 end
 Hub:Home("Home")
@@ -3659,8 +3652,6 @@ function controller.InstallDungeon(hub)
         status(value and "Enabled" or "Disabled")
         if hub.FlushConfig then hub:FlushConfig() end
     end)
-    hub:Toggle("Dungeon","Auto Treadmill",true,function() end)
-    hub:Toggle("Dungeon","Auto Restart",false,function() end)
     function controller.DungeonEnabled()
         return enabled
     end
@@ -3787,4 +3778,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V47 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V48 ready. Config available; Anti AFK defaults to ON.")
