@@ -20,8 +20,8 @@ if IsAnimePack and not IsMain and not IsDungeon then
     until os.clock()>=deadline
 end
 local PlaceLabel=IsMain and "Main Game" or IsDungeon and "Dungeon" or "Unsupported place"
-print("[AGONY V48] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
-if not IsMain and not IsDungeon then warn("[AGONY V48] Unsupported place");return end
+print("[AGONY V49] GameId="..tostring(GameId).." | PlaceId="..tostring(PlaceId).." | "..PlaceLabel)
+if not IsMain and not IsDungeon then warn("[AGONY V49] Unsupported place");return end
 local CONFIG = {
     Stage = 1,
     PickupAckTimeout = 2.5,
@@ -907,7 +907,7 @@ local function invoke(group,name,...)
     if not item or not item:IsA("RemoteFunction") then return false,"Remote unavailable: "..group.."."..name end
     return pcall(item.InvokeServer,item,...)
 end
-local lastExit=0
+local lastExit=-math.huge
 local function leaveTraining()
     if not isTraining() then return true end
     if os.clock()-lastExit>=1.5 then
@@ -2352,6 +2352,7 @@ function Hub:InstallConfig()
                 desired[entry.key]=value
             end
         end
+        if desired["Dungeon/Auto Dungeon"]==true and desired["Farm/Auto Treadmill"]==true then desired["Farm/Auto Treadmill"]=false end
         if desired["Farm/Auto Treadmill"]==true and (desired["Farm/Auto Steal"]==true or desired["Main/Auto Place"]==true) then return false,"MODE CONFLICT" end
         restoring=true
         generation+=1
@@ -2609,6 +2610,7 @@ if IsDungeon then
         local nextTread=0
         local nextAuto=0
         local sentAuto
+        local autoAttempts=0
         local lastRoot
         local messages={}
         local savedEffects=setmetatable({},{__mode="k"})
@@ -2638,7 +2640,11 @@ if IsDungeon then
                             if parent:IsA("GuiObject") and not parent.Visible or parent:IsA("ScreenGui") and not parent.Enabled then visible=false;break end
                             parent=parent.Parent
                         end
-                        if visible then return value=="AUTO:ON" end
+                        if visible then
+                            local button=object
+                            while button and button~=pg and not button:IsA("GuiButton") do button=button.Parent end
+                            return value=="AUTO:ON",button~=pg and button or nil
+                        end
                     end
                 end
             end
@@ -2682,21 +2688,27 @@ if IsDungeon then
         local function step()
             local hrp=root()
             if not hrp then return end
-            if lastRoot~=hrp then lastRoot=hrp;sentAuto=nil;nextAuto=0;nextTread=0 end
+            if lastRoot~=hrp then lastRoot=hrp;sentAuto=nil;autoAttempts=0;nextAuto=0;nextTread=0 end
             local now=os.clock()
             if (autoRestart or autoApply) and now>=nextAuto then
                 nextAuto=now+6
-                local actual=nativeAuto()
+                local actual,button=nativeAuto()
                 if actual==autoRestart then
                     sentAuto=autoRestart
                     autoApply=false
-                elseif actual~=nil or sentAuto~=autoRestart then
+                    autoAttempts=0
+                    status("auto",autoRestart and "Native Auto ON confirmed" or "Native Auto OFF confirmed")
+                elseif actual~=nil or sentAuto~=autoRestart or autoApply then
+                    local clicked=false
+                    if autoAttempts%2==1 and actual~=nil and button and button:IsA("GuiButton") and type(firesignal)=="function" then
+                        clicked=pcall(firesignal,button.Activated)
+                    end
+                    autoAttempts=autoAttempts+1
                     local cfg=filters.config("TowerConfig")
                     local key=cfg and cfg.Remote and cfg.Remote.SetAuto or "SetAuto"
-                    if fire(key,autoRestart) then
+                    if clicked or fire(key,autoRestart) then
                         sentAuto=autoRestart
-                        if not autoRestart then autoApply=false end
-                        status("auto",autoRestart and "Auto ON requested" or "Auto OFF requested")
+                        status("auto",autoRestart and "Auto ON requested; waiting for confirmation" or "Auto OFF requested; waiting for confirmation")
                     end
                 end
             end
@@ -2739,7 +2751,7 @@ if IsDungeon then
         end
         hub:Section("Dungeon","Dungeon",false)
         hub:Toggle("Dungeon","Auto Treadmill",true,function(value) autoTreadmill=value;nextTread=0 end)
-        hub:Toggle("Dungeon","Auto Mode",false,function(value) autoApply=true;autoRestart=value;nextAuto=0;sentAuto=nil end,"Dungeon/Auto Restart")
+        hub:Toggle("Dungeon","Auto Mode",false,function(value) autoApply=true;autoRestart=value;nextAuto=0;sentAuto=nil;autoAttempts=0 end,"Dungeon/Auto Restart")
         hub:Section("Settings","Player",false)
         hub:Toggle("Settings","Anti AFK",true,function(value) antiAfk=value end)
         hub:Section("Settings","Visuals",false)
@@ -2786,7 +2798,7 @@ if IsDungeon then
     end
     Hub:Home("Main")
     controller.InstallDungeonMode(Hub)
-    print("[AGONY V48] Dungeon mode ready; PlaceId="..tostring(PlaceId))
+    print("[AGONY V49] Dungeon mode ready; PlaceId="..tostring(PlaceId))
     return
 end
 Hub:Home("Home")
@@ -2850,6 +2862,7 @@ Hub:Section("Farm", "Treadmill", false)
 setTreadmillToggle = Hub:Toggle("Farm", "Auto Treadmill", false, function(enabled)
     if disposed then return end
     if enabled then
+        if controller.DungeonEnabled and controller.DungeonEnabled() then error("Turn off Auto Dungeon before enabling Auto Treadmill",0) end
         if setStealToggle then setStealToggle(false) end
         if setPlaceToggle then setPlaceToggle(false) end
         treadmillRequested = true
@@ -3649,6 +3662,10 @@ function controller.InstallDungeon(hub)
         enabled=value
         generation+=1
         nextAttempt=0
+        if value then
+            if setTreadmillToggle then setTreadmillToggle(false) end
+            if isTraining() then leaveTraining() end
+        end
         status(value and "Enabled" or "Disabled")
         if hub.FlushConfig then hub:FlushConfig() end
     end)
@@ -3659,7 +3676,9 @@ function controller.InstallDungeon(hub)
         return busy
     end
     function controller.DungeonStep()
-        if not enabled or os.clock()<nextAttempt then return end
+        if not enabled then return end
+        if not leaveTraining() then status("Leaving treadmill");return end
+        if os.clock()<nextAttempt then return end
         if carrying()~=false then status("Waiting for carrying state to clear");nextAttempt=os.clock()+2;return end
         busy=true
         local ok,err=pcall(step,generation)
@@ -3741,7 +3760,7 @@ task.spawn(function()
 end)
 task.spawn(function()
     while not disposed do
-        if boostEnabled and (isTraining() or treadmillRequested) then
+        if boostEnabled and not controller.DungeonEnabled() and (isTraining() or treadmillRequested) then
             local ok,err=pcall(scanBoost)
             if not ok then report("boost_error",err) end
         elseif pendingBoost or boostDiagnosticKey~="" then resetBoost() end
@@ -3778,4 +3797,4 @@ task.spawn(function()
         else auraRequested=false;task.wait(.2) end
     end
 end)
-print("[AGONY HUB] V48 ready. Config available; Anti AFK defaults to ON.")
+print("[AGONY HUB] V49 ready. Config available; Anti AFK defaults to ON.")
