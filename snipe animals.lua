@@ -1453,17 +1453,28 @@ local tiers={"Common","Uncommon","Rare","Epic","Legendary","Mythic","Humanoid","
 local function mod(n)
     local m=shared:FindFirstChild(n)
     if not m then return end
-    local ok,v=pcall(require,m)
-    if ok then return v end
     local done,result=false,nil
     task.spawn(function()
         if type(setthreadidentity)=="function" then pcall(setthreadidentity,2) end
-        local good,value=pcall(require,m);if good then result=value end;done=true
+        local ok,value=pcall(require,m)
+        if ok then result=value end
+        done=true
     end)
-    local start=os.clock();while not done and os.clock()-start<3 do task.wait() end
+    local start=os.clock()
+    while not done and os.clock()-start<3 do task.wait() end
+    if result~=nil then return result end
+    if not done then return end
+    done=false
+    task.spawn(function()
+        local ok,value=pcall(require,m)
+        if ok then result=value end
+        done=true
+    end)
+    start=os.clock()
+    while not done and os.clock()-start<3 do task.wait() end
     return result
 end
-local M={Eggs=mod("Eggs"),Index=mod("AnimalIndex"),Guns=mod("GunShop"),Farm=mod("Farm"),Afk=mod("AfkStation"),Reach=mod("ScopeReach"),Herd=mod("Herd"),GunVisuals=mod("GunVisuals"),Tutorial=mod("Tutorial"),Cutscene=mod("ShotCutscene")}
+local M={Eggs=mod("Eggs"),Index=mod("AnimalIndex"),Guns=mod("GunShop"),Farm=mod("Farm"),Afk=mod("AfkStation"),Reach=mod("ScopeReach"),Herd=mod("Herd"),GunVisuals=mod("GunVisuals"),Tutorial=mod("Tutorial"),Cutscene=mod("ShotCutscene"),Clock=mod("Clock")}
 if M.Eggs and type(M.Eggs.TierOrder)=="table" and #M.Eggs.TierOrder>0 then tiers=table.clone(M.Eggs.TierOrder) end
 local defaults={AutoSnipe=false,SilentSnipe=false,ShotMode="Normal",ShotAnims=false,PinLine=false,MaxRange=false,AutoContinue=false,ShotDelay=0.45,Priority="Rarest",Tiers={},MinRarity="Common",ExactRarity=false,StageMode="All",Stage=1,Whitelist="",Blacklist="",BountyFirst=false,Lucky="Off",AutoIndex=false,AutoTrain=false,AutoTap=false,BoostCD=false,TrainIdle=false,TrainGoal=0,Rotate=false,Snipes=10,TrainTime=60,AutoEquip=false,AutoEggs=false,AutoSell=false,SellMode="Filtered",SellTiers={},SellUpTo="Uncommon",SellBelow=0,SellEvery=20,KeepMutated=false,KeepSize=1.5,KeepCopies=1,KeepList="",AutoGun=false,StopGun=0,AutoDummy=false,AutoPen=false,UpgradePriority="Cheapest first",Reserve=0,AutoBounty=false,FreeReroll=false,AutoTrails=false,BestTrail=false,AutoOffline=false,AutoChest=false,AutoEvent=false,AutoOres=false,FrostClaim=false,AutoYeti=false,AutoGolem=false,ESP=false,EspMin="Common",Highlight=false,SpawnAlert="Off",CatchAlert="Off",ServerCatch=false,HideOthers=false,HideMine=false,SpeedOn=false,WalkSpeed=24,InfJump=false,Noclip=false,TakeOver=false,TakeOverSecs=5,AntiAFK=false,No3D=false,Notify=false,ReloadTP=false,ReloadURL="",HopMode="Random",Webhook=false,WebhookURL="",WebhookTiers={},WebhookMutations={},AutoSave=false,AutoLoad=false,ConfigName="Default",Saved={}}
 local function clone(t) return Http:JSONDecode(Http:JSONEncode(t)) end
@@ -1511,7 +1522,7 @@ local function notify(t,v,force)
     if S.Notify or force then A.lastNotice=tostring(t)..": "..tostring(v) end
 end
 local function loop(seconds,fn)
-    task.spawn(function() while A.running do local ok,e=pcall(fn);if not ok then A.error=tostring(e) end;task.wait(seconds) end end)
+    task.spawn(function() while A.running do local ok,e=pcall(fn);if not ok then A.error=tostring(e);A.lastNotice="Loop error: "..A.error end;task.wait(seconds) end end)
 end
 local function due(k,sec)
     local t=os.clock()
@@ -1549,13 +1560,17 @@ local function ownedModel(n)
 end
 local function line()
     local z
-    for _,candidate in ipairs(CS:GetTagged("ScopeZone")) do
+    if M.Reach and type(M.Reach.lines)=="function" then
+        local ok,lines=pcall(M.Reach.lines)
+        if ok and type(lines)=="table" and typeof(lines[1])=="Instance" and lines[1]:IsA("BasePart") then z=lines[1] end
+    end
+    for _,candidate in ipairs(z and {} or CS:GetTagged("ScopeZone")) do
         if candidate:IsA("BasePart") and candidate:IsDescendantOf(workspace) then z=candidate;break end
     end
     if not z then return end
     if M.Reach and type(M.Reach.lineOf)=="function" then
         local ok,pos,facing=pcall(M.Reach.lineOf,z)
-        if ok and typeof(pos)=="Vector3" and typeof(facing)=="Vector3" then return CFrame.lookAt(pos,pos+facing),z end
+        if ok and typeof(pos)=="Vector3" and typeof(facing)=="Vector3" and facing.Magnitude>0.001 then return CFrame.lookAt(pos,pos+facing),z end
     end
     local facing=z:GetAttribute("ScopeFacing");if typeof(facing)~="Vector3" then facing=z.CFrame.LookVector end
     facing=Vector3.new(facing.X,0,facing.Z);if facing.Magnitude<0.01 then facing=Vector3.new(0,0,1) end
@@ -1612,42 +1627,40 @@ local function stage(z)
 end
 local function actualEdge()
     local zoom=tonumber(attr("ScopeZoom"))
-    if M.Reach and type(M.Reach.zoomOf)=="function" then
+    if not zoom and M.Reach and type(M.Reach.zoomOf)=="function" then
         local ok,v=pcall(M.Reach.zoomOf,lp)
         if ok and type(v)=="number" then zoom=v end
     end
-    if not zoom and M.GunVisuals and M.GunVisuals.Scope then zoom=tonumber(M.GunVisuals.Scope.DefaultZoom) end
-    if not zoom then return nil end
+    zoom=zoom or (M.GunVisuals and M.GunVisuals.Scope and tonumber(M.GunVisuals.Scope.DefaultZoom)) or 1
     if M.Reach and type(M.Reach.edge)=="function" then
         local ok,e=pcall(M.Reach.edge,zoom)
-        if ok and type(e)=="number" then A.rangeSource="ScopeReach";A.lastRangeEdge=e;return e end
+        if ok and type(e)=="number" and e==e then A.rangeSource="ScopeReach";A.lastRangeEdge=e;return e end
     end
-    local cf,z=line()
-    local step=M.GunVisuals and M.GunVisuals.Scope and tonumber(M.GunVisuals.Scope.MoveStudsPerZoom)
-    if not cf or not z or not step then A.rangeSource="Unavailable";return nil end
-    local view=M.Reach and tonumber(M.Reach.ViewDistance) or 100
-    local result=(z.Position+cf.LookVector*(math.max(zoom-1,0)*step+view)).Z
+    local cf=line()
+    if not cf then A.rangeSource="No ScopeZone";return nil end
+    local step=(M.GunVisuals and M.GunVisuals.Scope and tonumber(M.GunVisuals.Scope.MoveStudsPerZoom)) or 20
+    local view=(M.Reach and tonumber(M.Reach.ViewDistance)) or 100
+    local result=(cf.Position+cf.LookVector*(math.max(zoom-1,0)*step+view)).Z
     local rangeEnd=0
     local folder=workspace:FindFirstChild("Stages")
     for _,st in ipairs(folder and folder:GetChildren() or {}) do
         local a,b=st:GetAttribute("StartZ"),st:GetAttribute("EndZ")
         if type(a)=="number" and type(b)=="number" and st:GetAttribute("Fogged")~=true then rangeEnd=math.max(rangeEnd,a,b) end
     end
-    A.rangeSource="GunVisuals"
+    A.rangeSource="Fallback"
     A.lastRangeEdge=rangeEnd>0 and math.min(result,rangeEnd) or result
     return A.lastRangeEdge
 end
-local function edge()return actualEdge() or 0 end
+local function edge() return actualEdge() or 0 end
 local function canHit(z,margin)
     if type(z)~="number" then return false end
-    local limit=actualEdge()
-    if not limit then return false end
     if M.Reach and type(M.Reach.canShoot)=="function" then
         local ok,b=pcall(M.Reach.canShoot,lp,z)
-        if ok and b==false then return false end
+        if ok and type(b)=="boolean" then return b end
     end
     local cf=line()
-    return cf~=nil and z>=cf.Position.Z and z<limit-(margin or 0)
+    local limit=actualEdge()
+    return cf~=nil and limit~=nil and z>cf.Position.Z and z<limit-(margin or 0)
 end
 local function quests()
     local ok,q=pcall(Http.JSONDecode,Http,tostring(attr("DailyQuests") or ""))
@@ -1660,11 +1673,19 @@ local function bounty(n,r,st)
     end
     return false
 end
+local function herdNow()
+    if M.Clock and type(M.Clock.now)=="function" then local ok,v=pcall(M.Clock.now);if ok and type(v)=="number" then return v end end
+    return workspace:GetServerTimeNow()
+end
 local function herd()
     local h=workspace:FindFirstChild("HerdView")
     return h and h:GetChildren() or {}
 end
-local function hitbox(m) return m:FindFirstChild("Hitbox") or (m:IsA("Model") and m.PrimaryPart) or m:FindFirstChildWhichIsA("BasePart",true) end
+local function hitbox(m)
+    local b=m:FindFirstChild("Hitbox")
+    if b and b:IsA("BasePart") then return b end
+    return (m:IsA("Model") and m.PrimaryPart) or m:FindFirstChildWhichIsA("BasePart",true)
+end
 A.badShots={}
 A.herdEntries={}
 local function tutorialAllows(name,st)
@@ -1680,11 +1701,9 @@ local function target()
     local origin=cf and cf.Position.Z or 0
     local seen={}
     local function consider(id,name,pos,model,box,stageHint)
-        id=tonumber(id)
-        if not id or seen[id] or type(name)~="string" or typeof(pos)~="Vector3" or not canHit(pos.Z,3) then return end
-        if model then local cf=pivot(model);if cf and not canHit(cf.Position.Z,3) then return end end
-        if (A.badShots[id] or 0)>os.clock() then return end
-        seen[id]=true
+        if id==nil or seen[tostring(id)] or type(name)~="string" or typeof(pos)~="Vector3" or not canHit(pos.Z,2) then return end
+        local key=tostring(id)
+        if (A.badShots[key] or 0)>os.clock() then return end
         local d=details(name);local r=rank(d.tier);local st=tonumber(stageHint) or stage(pos.Z)
         if not tutorialAllows(name,st) then return end
         local unrestricted=S.MinRarity=="Common" and not S.ExactRarity and #S.Tiers==0
@@ -1696,25 +1715,30 @@ local function target()
         if priority=="Missing index" and missing(name) then points=points+1e18 end
         if S.AutoIndex then points=points-st*1e18 end
         if S.BountyFirst and bounty(name,d.tier,st) then points=points+1e20 end
+        seen[key]=true
         candidates[#candidates+1]={id=id,model=model,box=box,pos=pos,name=name,info=d,stage=st,score=points}
         highest=math.max(highest,st)
     end
     local views=herd()
+    local models={}
     for _,m in ipairs(views) do
         local id=m:GetAttribute("HerdId")
-        local b=hitbox(m);local cf2=pivot(m)
-        local pos=b and b:IsA("BasePart") and b.Position or cf2 and cf2.Position
-        consider(id,m.Name,pos,m,b)
-    end
-    if #candidates==0 then
-        for id,entry in pairs(A.herdEntries) do
-            local pos
-            if M.Herd and type(M.Herd.pose)=="function" then
-                local ok,v=pcall(M.Herd.pose,entry,workspace:GetServerTimeNow())
-                if ok and typeof(v)=="CFrame" then pos=v.Position elseif ok and v==nil then A.herdEntries[id]=nil end
-            elseif type(entry.X)=="number" and type(entry.Y)=="number" and type(entry.Z)=="number" then pos=Vector3.new(entry.X,entry.Y,entry.Z) end
-            if pos then consider(id,entry.Name,pos,nil,nil,entry.Stage) end
+        if id~=nil then
+            models[tostring(id)]=m
+            local b=hitbox(m);local cf2=pivot(m)
+            local pos=cf2 and cf2.Position or b and b.Position
+            consider(id,m.Name,pos,m,b)
         end
+    end
+    for id,entry in pairs(A.herdEntries) do
+        local m=models[id]
+        local pos
+        if M.Herd and type(M.Herd.pose)=="function" then
+            local ok,v=pcall(M.Herd.pose,entry,herdNow())
+            if ok and typeof(v)=="CFrame" then pos=v.Position elseif ok and v==nil then A.herdEntries[id]=nil end
+        end
+        if not pos and A.herdEntries[id] and type(entry.Z)=="number" then pos=Vector3.new(tonumber(entry.X) or 0,tonumber(entry.Y) or 0,entry.Z) end
+        if pos then consider(entry.Id,entry.Name,pos,m,m and hitbox(m),entry.Stage) end
     end
     local best
     for _,v in ipairs(candidates) do if (S.StageMode~="Highest" or v.stage==highest) and (not best or v.score>best.score) then best=v end end
@@ -1722,26 +1746,43 @@ local function target()
     return best
 end
 local function rememberHerd(entry)
-    if type(entry)=="table" and tonumber(entry.Id) and type(entry.Name)=="string" then A.herdEntries[tonumber(entry.Id)]=entry end
+    if type(entry)=="table" and entry.Id~=nil and type(entry.Name)=="string" and (A.badShots[tostring(entry.Id)] or 0)<=os.clock() then A.herdEntries[tostring(entry.Id)]=entry end
 end
 listen("HerdSpawn",rememberHerd)
 local function checkHerdList()
-    if not due("checkHerdList",4) then return end
-    local st=tonumber(attr("ReachStage")) or stage(edge()-0.01)
-    if st<1 then st=1 end
-    local stages={st}
-    for i=st-1,math.max(1,st-5),-1 do stages[#stages+1]=i end
-    fire("HerdWatch",stages)
-    task.spawn(function()
-        for _,n in ipairs(stages) do
-            if not A.running or not (S.AutoSnipe or S.AutoIndex or S.AutoBounty) then return end
-            local ok,data=invoke("HerdList",n)
-            if ok and type(data)=="table" then for _,entry in pairs(data) do rememberHerd(entry) end end
+    if not due("checkHerdList",2) or A.herdRefreshBusy then return end
+    local cf=line()
+    local limit=actualEdge()
+    local stages={}
+    local folder=workspace:FindFirstChild("Stages")
+    if cf and limit then
+        for _,st in ipairs(folder and folder:GetChildren() or {}) do
+            local n=tonumber(st.Name:match("^Stage(%d+)$"))
+            local a,b=st:GetAttribute("StartZ"),st:GetAttribute("EndZ")
+            if n and type(a)=="number" and type(b)=="number" and st:GetAttribute("Fogged")~=true and math.min(a,b)<limit and math.max(a,b)>cf.Position.Z then stages[#stages+1]=n end
         end
+    end
+    table.sort(stages,function(a,b)return a>b end)
+    local cap=math.max(1,tonumber(M.Herd and M.Herd.MaxStagesDrawn) or 6)
+    while #stages>cap do table.remove(stages) end
+    if #stages==0 then stages[1]=math.max(1,tonumber(attr("ReachStage")) or stage(edge()-0.01)) end
+    local key=table.concat(stages,",")
+    if key~=A.herdStageKey or due("herdWatch",8) then A.herdStageKey=key;fire("HerdWatch",stages) end
+    A.herdRefreshBusy=true
+    task.spawn(function()
+        local ok,err=pcall(function()
+            for _,n in ipairs(stages) do
+                if not A.running or not (S.AutoSnipe or S.AutoIndex or S.AutoBounty) then return end
+                local good,data=invoke("HerdList",n)
+                if good and type(data)=="table" then for _,entry in pairs(data) do rememberHerd(entry) end end
+            end
+        end)
+        A.herdRefreshBusy=false
+        if not ok then A.lastNotice="Herd List: "..tostring(err) end
     end)
 end
 listen("HerdRefused",function(id,reason)
-    id=tonumber(id) or id
+    id=id~=nil and tostring(id) or nil
     local msg=tostring(reason or "Unknown")
     A.lastShotResult="Rejected: "..msg
     A.shotWaitUntil=os.clock()+((msg=="Event") and 5 or 0.65)
@@ -1771,14 +1812,19 @@ local function webhook(name,tier,mutation,scale,test)
     end)
 end
 listen("HerdKill",function(id,uid,name,scale,mutation,mystery)
-    id=tonumber(id) or id
+    id=id~=nil and tostring(id) or nil
     if id~=nil then A.herdEntries[id]=nil;A.badShots[id]=os.clock()+6 end
     if uid~=lp.UserId or type(name)~="string" then return end
     A.lastShotResult="Caught: "..name;A.shotWaitUntil=0;A.rejoinScope=false
     local d=details(name);scale=tonumber(scale) or 1
     A.caught=A.caught+1;A.rotation=A.rotation+1;A.counts[d.tier]=(A.counts[d.tier] or 0)+1
-    local size=math.min(30,scale)
-    A.lock=os.clock()+math.clamp(5+size*0.7+(tonumber(attr("GunId")) or 1)*0.2,5,20)
+    local sizes,locks={1,2,3,5,10,20,30},{1.97,3.75,5.88,7.89,10.21,12.45,14.79}
+    local i=0
+    for n,v in ipairs(sizes) do if scale+0.001>=v then i=n end end
+    local gun=tonumber(attr("GunId")) or 1
+    local skip=mutation=="Rainbow" or (mutation=="Ruby" and i>=4)
+    local duration=5.11+(mystery==true and 2.4 or (gun<1 and 1.01 or 1.97+0.2*gun))+((skip or i==0) and 0 or locks[i])-1.5
+    A.lock=os.clock()+math.clamp(duration,4,12)+0.25
     A.last=name.." ["..d.tier.."]"
     local score=rank(d.tier)*100+scale+(mutation and 30 or 0)
     if score>A.bestRank then A.bestRank=score;A.best=A.last end
@@ -1916,12 +1962,20 @@ local function train()
     else A.status="Training circle not registered - retrying" end
 end
 local function onLine()
-    if attr("OnScopeLine")==true then return true end
-    local cf,r=line(),root();return cf and r and (Vector3.new(r.Position.X,cf.Position.Y,r.Position.Z)-cf.Position).Magnitude<6
+    local cf,r,h=line(),root(),hum()
+    if not cf or not r or not h then return false end
+    return (r.Position-(cf.Position+Vector3.new(0,h.HipHeight+r.Size.Y/2,0))).Magnitude<5
 end
 local function ensureGun()
     local c,h=lp.Character,hum()
     if not c or not h then return false end
+    if M.Guns and type(M.Guns.toolOf)=="function" then
+        local ok,tool=pcall(M.Guns.toolOf,lp)
+        if ok and typeof(tool)=="Instance" then
+            if tool.Parent==c then return true end
+            if tool:IsA("Tool") and tool.Parent==lp:FindFirstChild("Backpack") then pcall(h.EquipTool,h,tool);return true end
+        end
+    end
     for _,tool in ipairs(c:GetChildren()) do if tool:IsA("Tool") and tool:GetAttribute("GunId")~=nil then return true end end
     local backpack=lp:FindFirstChild("Backpack")
     for _,tool in ipairs(backpack and backpack:GetChildren() or {}) do
@@ -1940,7 +1994,7 @@ local function prepareLine()
             A.trainingManaged=false
         end
     end
-    if not active() then return false end
+    if not active() or attr("AfkTraining") then return false end
     if A.rejoinScope and due("scopeRejoin",3) then
         local cf=line()
         if cf then
@@ -1951,6 +2005,7 @@ local function prepareLine()
             return active() and onLine()
         end
     end
+    if attr("HeldPet") or attr("HeldEgg") then if due("scopeRelease",2) then fire("EggAction","Hold",false) end end
     if onLine() then
         if S.PinLine and due("pinLine",2) then
             local cf,r=line(),root()
@@ -1964,40 +2019,59 @@ local function prepareLine()
     return false
 end
 local function shoot(t)
-    if not active() or not t or (t.model and not t.model.Parent) then return end
+    if not active() or not t then return end
+    if not (S.AutoSnipe or S.AutoIndex or S.AutoBounty) then return end
     if S.Lucky~="Off" and (attr("LuckySnipes") or 0)>0 then
         local want=S.Lucky=="Always" or rank(t.info.tier)>=rank(S.Lucky)
-        if want~=(attr("LuckySnipeOff")~=true) then fire("LuckySnipeSwitch",want) end
+        if want~=(attr("LuckySnipeOff")~=true) then fire("LuckySnipeSwitch",want);task.wait(0.3) end
     end
     ensureGun()
-    if not active() then return end
+    if not active() or not onLine() or attr("AfkTraining") or not (S.AutoSnipe or S.AutoIndex or S.AutoBounty) then return end
     if S.ShotAnims and S.ShotMode=="Normal" and not S.SilentSnipe then
-        local gui=lp:FindFirstChild("PlayerGui")
-        local hunt=gui and gui:FindFirstChild("Hunt")
-        if hunt and hunt:IsA("ScreenGui") and not hunt.Enabled and not due("scopeWait",1.5) then return end
+        if not A.scope and due("scopeModule",5) then
+            local ps=lp:FindFirstChild("PlayerScripts")
+            local client=ps and ps:FindFirstChild("Client")
+            local node=client and client:FindFirstChild("Scope")
+            if node then task.spawn(function() local ok,value=pcall(require,node);if ok then A.scope=value end end) end
+        end
+        if A.scope and type(A.scope.isActive)=="function" and type(A.scope.enter)=="function" then
+            local ok,isActive=pcall(A.scope.isActive)
+            if ok and not isActive and due("scopeEnter",3) then
+                local cf=line()
+                if cf then
+                    local facing=cf.LookVector
+                    local zone=M.GunVisuals and M.GunVisuals.Scope and M.GunVisuals.Scope.Zone
+                    pcall(A.scope.enter,{yaw=math.atan2(-facing.X,-facing.Z),pitch=math.rad(zone and zone.PitchDegrees or 0),introDelay=0})
+                end
+            end
+        end
     end
+    if not active() or not onLine() or attr("AfkTraining") or not (S.AutoSnipe or S.AutoIndex or S.AutoBounty) then return end
+    local id=t.id
+    if id==nil then A.lastShotResult="Target ID unavailable";return end
     local pos=t.pos
-    if t.box and t.box.Parent and t.box:IsA("BasePart") then pos=t.box.Position elseif t.model then local cf=pivot(t.model);if cf then pos=cf.Position end end
-    local id=tonumber(t.id)
-    if not id or typeof(pos)~="Vector3" then A.lastShotResult="Target ID/position unavailable";return end
-    local center=t.model and pivot(t.model)
-    local limit=actualEdge()
-    A.lastTargetZ=pos.Z;A.lastRangeEdge=limit
-    if not canHit(pos.Z,3) or (center and not canHit(center.Position.Z,3)) then
-        A.lastShotResult="Target out of valid range";A.badShots[id]=os.clock()+1;return
-    end
-    local entry=A.herdEntries[id]
+    local center=t.model and t.model.Parent and pivot(t.model)
+    if center then pos=center.Position end
+    local entry=A.herdEntries[tostring(id)]
     if entry and M.Herd and type(M.Herd.pose)=="function" then
-        local ok,cf=pcall(M.Herd.pose,entry,workspace:GetServerTimeNow())
-        if ok and typeof(cf)=="CFrame" and not canHit(cf.Position.Z,3) then A.lastShotResult="Target moved out of range";A.badShots[id]=os.clock()+1;return end
+        local ok,cf=pcall(M.Herd.pose,entry,herdNow())
+        if ok and typeof(cf)=="CFrame" then pos=cf.Position end
     end
-    local okFx,fxError=fire("ShotFx",pos)
-    if not okFx then A.lastShotResult="ShotFx failed: "..tostring(fxError);A.shot=os.clock();return end
-    local okShot,shotError=fire("HerdShoot",id)
+    if typeof(pos)~="Vector3" then A.lastShotResult="Target position unavailable";return end
+    A.lastTargetZ=pos.Z;A.lastRangeEdge=actualEdge()
+    if not canHit(pos.Z,2) then
+        A.lastShotResult="Target moved outside range";A.badShots[tostring(id)]=os.clock()+1;return
+    end
+    local visualPos=t.box and t.box.Parent and t.box.Position or pos
+    if typeof(visualPos)~="Vector3" then visualPos=pos end
     A.shot=os.clock();A.target=t.model
+    A.lastShotResult="Sending: "..t.name
+    local okFx,fxError=fire("ShotFx",visualPos)
+    local okShot,shotError=fire("HerdShoot",id)
     if okShot then
         A.shotRequests=(A.shotRequests or 0)+1
-        A.lastShotResult="Shot sent: "..t.name
+        if A.lastShotResult=="Sending: "..t.name then A.lastShotResult="Shot sent: "..t.name end
+        if not okFx then A.lastNotice="ShotFx: "..tostring(fxError) end
         A.status="Sniping "..t.name.." ["..t.info.tier.."]"
     else
         A.lastShotResult="HerdShoot failed: "..tostring(shotError or "remote missing")
@@ -2016,7 +2090,7 @@ local function ore()
 end
 local function main()
     if not active() then A.status=A.paused and "Paused" or "Waiting";return end
-    if S.MaxRange and (attr("ScopeUse") or 1)<1 and due("range",1) then fire("ScopeUse",1) end
+    if S.MaxRange and attr("ScopeUse")~=1 and due("range",3) then fire("ScopeUse",1) end
     if S.AutoEquip and due("equip",10) then equip() end
     if S.AutoSell and due("sell",S.SellEvery) then A.status="Selling animals";sell();return end
     if S.AutoEggs and due("egg",12) then hatch() end
@@ -2037,7 +2111,10 @@ local function main()
     else A.phase="Snipe";A.rotation=0 end
     local goal=S.TrainGoal>0 and (tonumber(attr("ReachStage")) or stage(edge()-0.01))<S.TrainGoal
     local dedicated=S.AutoTrain and (not hunting or A.phase=="Train" or goal)
-    if dedicated then A.idleTrainUntil=nil;train();return end
+    if dedicated then
+        if now<A.lock then A.status="Waiting for catch before training";return end
+        A.idleTrainUntil=nil;train();return
+    end
     if not S.AutoTrain or not S.TrainIdle then A.idleTrainUntil=nil end
     if S.AutoTrain and S.TrainIdle and A.idleTrainUntil then
         if now<A.idleTrainUntil then train();return end
@@ -2053,14 +2130,16 @@ local function main()
         end
         A.status="Idle";return
     end
+    if os.clock()<A.lock then A.status=string.format("Waiting for catch (%.1fs)",A.lock-os.clock());return end
+    if os.clock()<(A.shotWaitUntil or 0) then return end
     if not prepareLine() then A.status="Moving to shooting line";return end
-    if os.clock()<A.lock or os.clock()<(A.shotWaitUntil or 0) or os.clock()-A.shot<math.max(0.35,S.ShotDelay,tonumber(M.Herd and M.Herd.ShotCooldown) or 0) then return end
+    if os.clock()-A.shot<math.max(S.ShotMode=="Normal" and 1.2 or 0.35,S.ShotDelay,(tonumber(M.Herd and M.Herd.ShotCooldown) or 0.3)+0.05) then return end
     if ore() then return end
     if sniping then
+        checkHerdList()
         local t=target()
         if t then A.scanUntil=nil;shoot(t);return end
         A.status="Scanning for animals ("..tostring(A.herdCount or 0).." visible)"
-        checkHerdList()
         if not A.scanUntil then A.scanUntil=os.clock()+5 end
         if S.AutoTrain and S.TrainIdle and os.clock()>=A.scanUntil then
             A.idleTrainUntil=os.clock()+8;A.scanUntil=nil;train()
@@ -2213,7 +2292,7 @@ local function hop(mode)
     queue();pcall(TS.TeleportToPlaceInstance,TS,game.PlaceId,id,lp)
 end
 local tabs={"Home","Main","Training","Animals","Upgrades","Event","Rewards","Teleport","Visuals","Player","Dashboard","Webhook","Settings"}
-local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.4",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
+local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.5",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
 Hub:Home("Home")
 local controls={}
 local refreshing=true
