@@ -11,19 +11,24 @@ local player = Players.LocalPlayer
 assert(player, "Agony UI must run on the client")
 local pg = player:WaitForChild("PlayerGui")
 local rootName = options.Id or "AgonyHubUI"
-local function isOldStandalone(gui)
-    return gui:IsA("ScreenGui") and (
-        gui:GetAttribute("AgonyStandaloneUI") == true
-        or gui.Name == rootName
-        or gui.Name == rootName .. "Floating"
-        or gui.Name == "AgonyHubUI"
-        or gui.Name == "AgonyHubUIFloating"
-    )
+local function clearOld(parent)
+    if not parent then return end
+    pcall(function()
+        for _,gui in ipairs(parent:GetChildren()) do
+            if gui:IsA("ScreenGui") and (gui.Name==rootName or gui.Name==rootName.."Floating") then gui:Destroy() end
+        end
+    end)
 end
-for _, gui in ipairs(pg:GetChildren()) do
-    if isOldStandalone(gui) then gui:Destroy() end
+local hosts={}
+if type(gethui)=="function" then
+    local ok,host=pcall(gethui)
+    if ok and typeof(host)=="Instance" then hosts[#hosts+1]=host end
 end
-local screen
+local okCore,core=pcall(game.GetService,game,"CoreGui")
+if okCore and core then hosts[#hosts+1]=core end
+hosts[#hosts+1]=pg
+for _,host in ipairs(hosts) do clearOld(host) end
+local screen,floating,guiHost
 local alive = true
 local conns = {}
 local Hub = {}
@@ -31,7 +36,7 @@ local identityHidden = options.HideUsername ~= false
 local welcomeLabels = {}
 local function on(signal, handler)
 local c = signal:Connect(function(...)
-    if alive and screen and screen.Parent == pg then
+    if alive and screen and screen.Parent then
         handler(...)
     end
 end)
@@ -186,21 +191,51 @@ IgnoreGuiInset = true,
 DisplayOrder = 2147483646,
 ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 })
-screen:SetAttribute("AgonyStandaloneUI", true)
-local function dispose(rootAlreadyDestroying)
-    if not alive then return end
-    alive = false
-    for _, connection in ipairs(conns) do
-        pcall(function() connection:Disconnect() end)
-    end
-    table.clear(conns)
-    if not rootAlreadyDestroying then screen:Destroy() end
+floating=ui("ScreenGui",nil,{
+Name=rootName.."Floating",ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=2147483647,ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+})
+for _,root in ipairs({screen,floating}) do
+    root:SetAttribute("AgonyStandaloneUI",true)
+    root:SetAttribute("UiRole","Always")
+    pcall(function()root.ScreenInsets=Enum.ScreenInsets.None end)
 end
-table.insert(conns, screen.Destroying:Connect(function() dispose(true) end))
-table.insert(conns, screen.AncestryChanged:Connect(function()
-    if screen.Parent ~= pg then dispose(false) end
+for _,host in ipairs(hosts) do
+    local ok=pcall(function()screen.Parent=host;floating.Parent=host end)
+    if ok and screen.Parent==host and floating.Parent==host then guiHost=host;break end
+end
+assert(guiHost,"AGONY UI: unable to mount GUI")
+local function dispose(destroying)
+    if not alive then return end
+    alive=false
+    for _,connection in ipairs(conns) do pcall(function()connection:Disconnect()end) end
+    table.clear(conns)
+    if destroying~=screen then pcall(function()screen:Destroy()end) end
+    if destroying~=floating then pcall(function()floating:Destroy()end) end
+end
+table.insert(conns,screen.Destroying:Connect(function()dispose(screen)end))
+table.insert(conns,floating.Destroying:Connect(function()dispose(floating)end))
+local function keepVisible(root,order)
+    if not alive then return end
+    if root.Parent~=guiHost then pcall(function()root.Parent=guiHost end) end
+    if not root.Enabled then root.Enabled=true end
+    if root.DisplayOrder~=order then root.DisplayOrder=order end
+    if root:GetAttribute("UiRole")~="Always" then root:SetAttribute("UiRole","Always") end
+end
+for _,root in ipairs({screen,floating}) do
+    local order=root==screen and 2147483646 or 2147483647
+    local function repair()task.defer(function()keepVisible(root,order)end)end
+    table.insert(conns,root:GetPropertyChangedSignal("Enabled"):Connect(repair))
+    table.insert(conns,root:GetPropertyChangedSignal("DisplayOrder"):Connect(repair))
+    table.insert(conns,root:GetAttributeChangedSignal("UiRole"):Connect(repair))
+    table.insert(conns,root.AncestryChanged:Connect(repair))
+end
+local guardTime=0
+table.insert(conns,Run.Heartbeat:Connect(function(dt)
+    guardTime=guardTime+dt
+    if guardTime<0.2 then return end
+    guardTime=0
+    keepVisible(screen,2147483646);keepVisible(floating,2147483647)
 end))
-screen.Parent = pg
 local loading = rounded(ui("Frame", screen, {
 Size = UDim2.fromOffset(350, 190),
 AnchorPoint = Vector2.new(0.5, 0.5),
@@ -298,6 +333,35 @@ local shellStroke = stroke(window, C.red, 0.28, 1.5)
 local scale = ui("UIScale", window, {
 Scale = 1
 })
+local function bindScrollCanvas(frame,layout,bottomPadding)
+frame.AutomaticCanvasSize=Enum.AutomaticSize.None
+frame.Active=true
+frame.ScrollingEnabled=true
+frame.ClipsDescendants=true
+local pending=false
+local function refresh()
+if not alive or not frame.Parent or not layout.Parent then return end
+local factor=math.max(scale.Scale,0.01)
+local height=math.ceil(layout.AbsoluteContentSize.Y/factor)+bottomPadding
+local wanted=UDim2.fromOffset(0,math.max(0,height))
+if frame.CanvasSize~=wanted then frame.CanvasSize=wanted end
+end
+local function schedule()
+if pending then return end
+pending=true
+task.defer(function()
+pending=false
+refresh()
+end)
+end
+on(layout:GetPropertyChangedSignal("AbsoluteContentSize"),schedule)
+on(scale:GetPropertyChangedSignal("Scale"),schedule)
+on(frame:GetPropertyChangedSignal("AbsoluteWindowSize"),schedule)
+on(frame:GetPropertyChangedSignal("Visible"),schedule)
+on(frame.ChildAdded,schedule)
+on(frame.ChildRemoved,schedule)
+schedule()
+end
 local function resize()
 local cam = workspace.CurrentCamera
 if not cam then
@@ -403,9 +467,7 @@ local tabLayout = ui("UIListLayout", tabScroll, {
 SortOrder = Enum.SortOrder.LayoutOrder,
 Padding = UDim.new(0, 2)
 })
-on(tabLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-tabScroll.CanvasSize = UDim2.fromOffset(0, tabLayout.AbsoluteContentSize.Y + 8)
-end)
+bindScrollCanvas(tabScroll,tabLayout,16)
 for i, name in ipairs(names) do
 assert(type(name) == "string" and not tabs[name], "Tab names must be unique strings")
 local b = button(tabScroll, "", UDim2.new(1, -5, 0, 42))
@@ -658,17 +720,7 @@ local layout = ui("UIListLayout", p, {
 Padding = UDim.new(0, 8),
 SortOrder = Enum.SortOrder.LayoutOrder
 })
-on(
-layout:GetPropertyChangedSignal(
-"AbsoluteContentSize"
-),
-function()
-p.CanvasSize = UDim2.fromOffset(
-0,
-layout.AbsoluteContentSize.Y + 12
-)
-end
-)
+bindScrollCanvas(p,layout,24)
 pages[name] = p
 pageOrders[p] = 0
 end
@@ -761,6 +813,103 @@ do
         on(sidebarScroll:GetPropertyChangedSignal("CanvasPosition"), hideMenus)
     end
 end
+do
+    local queued,touches={},{}
+    local function contains(obj,pos)
+        local a,size=obj.AbsolutePosition,obj.AbsoluteSize
+        return pos.X>=a.X and pos.X<a.X+size.X and pos.Y>=a.Y and pos.Y<a.Y+size.Y
+    end
+    local function visibleAt(obj,pos)
+        if not obj.Visible or not contains(obj,pos) then return false end
+        local parent=obj.Parent
+        while parent and parent~=window do
+            if parent:IsA("GuiObject") and (not parent.Visible or ((parent.ClipsDescendants or parent:IsA("ScrollingFrame")) and not contains(parent,pos))) then return false end
+            parent=parent.Parent
+        end
+        return parent==window and window.Visible
+    end
+    local function maxScroll(frame)
+        return math.max(0,frame.AbsoluteCanvasSize.Y-frame.AbsoluteWindowSize.Y)
+    end
+    local function scrollTarget(pos,delta)
+        for i=#menuFrames,1,-1 do
+            local m=menuFrames[i]
+            if visibleAt(m,pos) then return m end
+        end
+        local best,depth=nil,-1
+        for _,obj in ipairs(window:GetDescendants()) do
+            if obj:IsA("ScrollingFrame") and obj.ScrollingEnabled and visibleAt(obj,pos) then
+                local n,parent=0,obj.Parent
+                while parent and parent~=window do n=n+1;parent=parent.Parent end
+                local limit=maxScroll(obj)
+                local y=obj.CanvasPosition.Y
+                local move=delta==0 or (delta>0 and y>0.5) or (delta<0 and y<limit-0.5)
+                if n>depth and limit>0 and move then best,depth=obj,n end
+            end
+        end
+        return best
+    end
+    local function blocked(pos)
+        for _,obj in ipairs(window:GetDescendants()) do
+            if (obj:IsA("TextBox") or obj:GetAttribute("AgonySliderInput")==true) and visibleAt(obj,pos) then return true end
+        end
+        return false
+    end
+    local function fallback(frame,old,amount,pos,checkPosition)
+        if not frame or maxScroll(frame)<=0 then return end
+        local existing=queued[frame]
+        if existing then existing.amount=existing.amount+amount;return end
+        local record={old=old,amount=amount}
+        queued[frame]=record
+        task.spawn(function()
+            Run.Heartbeat:Wait();Run.Heartbeat:Wait()
+            if queued[frame]~=record then return end
+            queued[frame]=nil
+            if not alive or not frame.Parent or not window.Visible or not frame.Visible then return end
+            if checkPosition and not visibleAt(frame,pos) then return end
+            if math.abs(frame.CanvasPosition.Y-record.old)>0.5 then return end
+            frame.CanvasPosition=Vector2.new(frame.CanvasPosition.X,math.clamp(record.old+record.amount,0,maxScroll(frame)))
+        end)
+    end
+    on(UIS.InputBegan,function(input)
+        if not window.Visible or input.UserInputType~=Enum.UserInputType.Touch then return end
+        local pos=Vector2.new(input.Position.X,input.Position.Y)
+        if not contains(window,pos) or blocked(pos) then return end
+        local frame=scrollTarget(pos,0)
+        if frame then touches[input]={frame=frame,start=pos,last=pos,old=frame.CanvasPosition.Y,moving=false} end
+    end)
+    on(UIS.InputChanged,function(input)
+        if not window.Visible then return end
+        if input.UserInputType==Enum.UserInputType.Touch then
+            local t=touches[input]
+            if not t or not t.frame.Parent then return end
+            local pos=Vector2.new(input.Position.X,input.Position.Y)
+            local d=pos-t.last
+            t.last=pos
+            if not t.moving then
+                local travel=pos-t.start
+                if math.abs(travel.Y)<7 or math.abs(travel.Y)<math.abs(travel.X) then t.old=t.frame.CanvasPosition.Y;return end
+                t.moving=true
+                d=travel
+            end
+            local current=t.frame.CanvasPosition.Y
+            if math.abs(current-t.old)<=0.5 then fallback(t.frame,current,-d.Y,pos,false) end
+            t.old=current
+            return
+        end
+        if input.UserInputType~=Enum.UserInputType.MouseWheel then return end
+        local delta=input.Position.Z
+        if delta==0 then delta=input.Delta.Z end
+        if delta==0 then return end
+        local pos=UIS:GetMouseLocation()
+        if not contains(window,pos) then pos=Vector2.new(input.Position.X,input.Position.Y) end
+        if not contains(window,pos) then return end
+        local frame=scrollTarget(pos,delta)
+        if frame then fallback(frame,frame.CanvasPosition.Y,-delta*math.max(48,96*scale.Scale),pos,true) end
+    end)
+    on(UIS.InputEnded,function(input)touches[input]=nil end)
+    on(window:GetPropertyChangedSignal("Visible"),function()if not window.Visible then table.clear(touches);table.clear(queued) end end)
+end
 local function dropdown(anchor, options, fn, keepOpen)
 local h = math.min(
 #options * 34 + 8,
@@ -775,7 +924,11 @@ BackgroundColor3 = C.side,
 BorderSizePixel = 0,
 Visible = false,
 ZIndex = 20,
-ScrollBarThickness = 3,
+Active=true,
+ScrollingEnabled=true,
+ScrollingDirection=Enum.ScrollingDirection.Y,
+ClipsDescendants=true,
+ScrollBarThickness = 4,
 CanvasSize = UDim2.fromOffset(
 0,
 #options * 34 + 8
@@ -927,7 +1080,7 @@ ZIndex = 3
 draggable(window, dragBar, false)
 local float = rounded(ui(
 "ImageButton",
-screen,
+floating,
 {
 Name = "AgonyFloatingButton",
 ZIndex = 20,
@@ -1023,12 +1176,12 @@ if not resolvedLogo and type(options.LogoURL)=="string" and options.LogoURL~="" 
         end
         if type(asset)~="string" or asset=="" then
             local ok,body=pcall(function() return game:HttpGet(options.LogoURL) end)
-            if alive and screen.Parent == pg and ok and type(body)=="string" and body:sub(2,4)=="PNG" then
+            if alive and screen.Parent == guiHost and ok and type(body)=="string" and body:sub(2,4)=="PNG" then
                 local saved=pcall(writefile,path,body)
                 if saved then local good,v=pcall(assetFn,path);if good then asset=v end end
             end
         end
-        if not alive or screen.Parent ~= pg or type(asset)~="string" or asset=="" then return end
+        if not alive or screen.Parent ~= guiHost or type(asset)~="string" or asset=="" then return end
         resolvedLogo=asset
         brandIsLocal=true
         for _,pair in ipairs(logoPairs) do
@@ -1108,6 +1261,7 @@ end
 function Hub:Slider(tab,name,min,max,step,initial,callback)
     local f=card(pageFor(tab),name)
     local bar=rounded(ui("Frame",f,{Size=UDim2.fromOffset(100,8),Position=UDim2.new(1,-157,0.5,-4),BackgroundColor3=C.deep,BorderSizePixel=0,Active=true}),4)
+    bar:SetAttribute("AgonySliderInput",true)
     local fill=rounded(ui("Frame",bar,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.red,BorderSizePixel=0}),4)
     local num=label(f,"",UDim2.fromOffset(48,30),UDim2.new(1,-51,0.5,-15),10)
     local dragging=false
@@ -1153,7 +1307,7 @@ function Hub:SetVisible(value)
     if float.Visible then window.Visible = value == true end
 end
 function Hub:Destroy()
-    dispose(false)
+    dispose(nil)
 end
 function Hub:Dashboard(tab)
     local page=pageFor(tab)
@@ -1245,7 +1399,7 @@ Hub.Theme = C
 local duration = math.max(0, tonumber(options.LoadingTime) or 10)
 local started = os.clock()
 local function finish()
-    if not alive or screen.Parent ~= pg then return end
+    if not alive or screen.Parent ~= guiHost then return end
     loading:Destroy()
     float.Visible = true
     if options.OpenOnLoad then window.Visible = true end
@@ -1254,7 +1408,7 @@ if duration == 0 then
     finish()
 else
     task.spawn(function()
-        while alive and screen.Parent == pg do
+        while alive and screen.Parent == guiHost do
             local progress = math.clamp((os.clock() - started) / duration, 0, 1)
             barFill.Size = UDim2.fromScale(progress, 1)
             barLabel.Text = "Loading... " .. tostring(math.floor(progress * 100)) .. "%"
@@ -1282,7 +1436,6 @@ local UIS=game:GetService("UserInputService")
 local Http=game:GetService("HttpService")
 local TS=game:GetService("TeleportService")
 local VU=game:GetService("VirtualUser")
-local StarterGui=game:GetService("StarterGui")
 local lp=P.LocalPlayer
 while not lp do task.wait();lp=P.LocalPlayer end
 local rem=RS:WaitForChild("Remotes",25)
@@ -1304,7 +1457,7 @@ local function mod(n)
 end
 local M={Eggs=mod("Eggs"),Index=mod("AnimalIndex"),Guns=mod("GunShop"),Farm=mod("Farm"),Afk=mod("AfkStation"),Reach=mod("ScopeReach"),Herd=mod("Herd"),Cutscene=mod("ShotCutscene")}
 if M.Eggs and type(M.Eggs.TierOrder)=="table" and #M.Eggs.TierOrder>0 then tiers=table.clone(M.Eggs.TierOrder) end
-local defaults={AutoSnipe=false,SilentSnipe=false,ShotMode="Normal",ShotAnims=false,PinLine=false,MaxRange=false,AutoContinue=false,ShotDelay=0.45,Priority="Rarest",Tiers={},MinRarity="Common",ExactRarity=false,StageMode="All",Stage=1,Whitelist="",Blacklist="",BountyFirst=false,Lucky="Off",AutoIndex=false,AutoTrain=false,AutoTap=false,BoostCD=false,TrainIdle=false,TrainGoal=0,Rotate=false,Snipes=10,TrainTime=60,AutoEquip=false,AutoEggs=false,AutoSell=false,SellMode="Filtered",SellTiers={},SellUpTo="Uncommon",SellBelow=0,SellEvery=20,KeepMutated=false,KeepSize=1.5,KeepCopies=1,KeepList="",AutoGun=false,StopGun=0,AutoDummy=false,AutoPen=false,UpgradePriority="Cheapest first",Reserve=0,AutoBounty=false,FreeReroll=false,AutoTrails=false,BestTrail=false,AutoOffline=false,AutoChest=false,AutoEvent=false,AutoOres=false,FrostClaim=false,AutoYeti=false,AutoGolem=false,ESP=false,EspMin="Common",Highlight=false,SpawnAlert="Off",CatchAlert="Off",ServerCatch=false,CatchPopup=false,HideOthers=false,HideMine=false,SpeedOn=false,WalkSpeed=24,InfJump=false,Noclip=false,TakeOver=false,TakeOverSecs=5,AntiAFK=false,No3D=false,Notify=false,ReloadTP=false,ReloadURL="",HopMode="Random",Webhook=false,WebhookURL="",WebhookTiers={},WebhookMutations={},AutoSave=false,AutoLoad=false,ConfigName="Default",Saved={}}
+local defaults={AutoSnipe=false,SilentSnipe=false,ShotMode="Normal",ShotAnims=false,PinLine=false,MaxRange=false,AutoContinue=false,ShotDelay=0.45,Priority="Rarest",Tiers={},MinRarity="Common",ExactRarity=false,StageMode="All",Stage=1,Whitelist="",Blacklist="",BountyFirst=false,Lucky="Off",AutoIndex=false,AutoTrain=false,AutoTap=false,BoostCD=false,TrainIdle=false,TrainGoal=0,Rotate=false,Snipes=10,TrainTime=60,AutoEquip=false,AutoEggs=false,AutoSell=false,SellMode="Filtered",SellTiers={},SellUpTo="Uncommon",SellBelow=0,SellEvery=20,KeepMutated=false,KeepSize=1.5,KeepCopies=1,KeepList="",AutoGun=false,StopGun=0,AutoDummy=false,AutoPen=false,UpgradePriority="Cheapest first",Reserve=0,AutoBounty=false,FreeReroll=false,AutoTrails=false,BestTrail=false,AutoOffline=false,AutoChest=false,AutoEvent=false,AutoOres=false,FrostClaim=false,AutoYeti=false,AutoGolem=false,ESP=false,EspMin="Common",Highlight=false,SpawnAlert="Off",CatchAlert="Off",ServerCatch=false,HideOthers=false,HideMine=false,SpeedOn=false,WalkSpeed=24,InfJump=false,Noclip=false,TakeOver=false,TakeOverSecs=5,AntiAFK=false,No3D=false,Notify=false,ReloadTP=false,ReloadURL="",HopMode="Random",Webhook=false,WebhookURL="",WebhookTiers={},WebhookMutations={},AutoSave=false,AutoLoad=false,ConfigName="Default",Saved={}}
 local function clone(t) return Http:JSONDecode(Http:JSONEncode(t)) end
 local S=clone(defaults)
 local function path(n) return "AgonySFA_"..tostring(n or S.ConfigName):gsub("[^%w_%-]","_"):sub(1,40)..".json" end
@@ -1343,7 +1496,7 @@ local function listen(n,fn)
     if r and r:IsA("RemoteEvent") then connect(r.OnClientEvent,fn) end
 end
 local function notify(t,v,force)
-    if S.Notify or force then pcall(StarterGui.SetCore,StarterGui,"SendNotification",{Title=t,Text=tostring(v),Duration=5}) end
+    if S.Notify or force then A.lastNotice=tostring(t)..": "..tostring(v) end
 end
 local function loop(seconds,fn)
     task.spawn(function() while A.running do local ok,e=pcall(fn);if not ok then A.error=tostring(e) end;task.wait(seconds) end end)
@@ -1510,7 +1663,6 @@ listen("HerdKill",function(_,uid,name,scale,mutation,mystery)
     A.last=name.." ["..d.tier.."]"
     local score=rank(d.tier)*100+scale+(mutation and 30 or 0)
     if score>A.bestRank then A.bestRank=score;A.best=A.last end
-    if S.CatchPopup and A.Popup then A.Popup(name,d,mutation,scale) end
     if S.CatchAlert~="Off" and (rank(d.tier)>=rank(S.CatchAlert) or mutation or scale>=3) then notify("Animal Caught",A.last.." | "..tostring(mutation or "Normal").." | x"..scale) end
     webhook(name,d.tier,mutation,scale,false)
     task.delay(1,function() if A.running then sync() end end)
@@ -1803,20 +1955,6 @@ local previousVisuals=pg:FindFirstChild("AgonySFAVisuals")
 if previousVisuals then previousVisuals:Destroy() end
 local gfx=Instance.new("ScreenGui")
 gfx.Name="AgonySFAVisuals";gfx.ResetOnSpawn=false;gfx.Parent=pg
-local popLayer=Instance.new("Frame")
-popLayer.Name="CatchPopups";popLayer.AnchorPoint=Vector2.new(1,1);popLayer.Position=UDim2.new(1,-12,1,-100);popLayer.Size=UDim2.fromOffset(275,270);popLayer.BackgroundTransparency=1;popLayer.Parent=gfx
-local popLayout=Instance.new("UIListLayout");popLayout.VerticalAlignment=Enum.VerticalAlignment.Bottom;popLayout.Padding=UDim.new(0,6);popLayout.Parent=popLayer
-function A.Popup(name,d,mutation,size)
-    local old={}
-    for _,x in ipairs(popLayer:GetChildren()) do if x:IsA("Frame") then old[#old+1]=x end end
-    table.sort(old,function(a,b)return a.LayoutOrder<b.LayoutOrder end)
-    while #old>=3 do table.remove(old,1):Destroy() end
-    local f=Instance.new("Frame");f.Size=UDim2.fromOffset(275,70);f.BackgroundColor3=Color3.fromRGB(25,16,21);f.LayoutOrder=A.caught;f.Parent=popLayer
-    local round=Instance.new("UICorner");round.CornerRadius=UDim.new(0,8);round.Parent=f
-    local stroke=Instance.new("UIStroke");stroke.Color=Color3.fromRGB(224,41,68);stroke.Parent=f
-    local t=Instance.new("TextLabel");t.BackgroundTransparency=1;t.Size=UDim2.new(1,-14,1,0);t.Position=UDim2.fromOffset(7,0);t.TextColor3=Color3.fromRGB(255,224,228);t.Font=Enum.Font.GothamBold;t.TextSize=13;t.TextWrapped=true;t.TextXAlignment=Enum.TextXAlignment.Left;t.Text=name.." ["..d.tier.."]\n$"..d.cash.."/s | "..tostring(mutation or "Normal").." | x"..tostring(size);t.Parent=f
-    task.delay(5,function() if f.Parent then f:Destroy() end end)
-end
 local highlight=Instance.new("Highlight")
 highlight.FillColor=Color3.fromRGB(220,35,55);highlight.OutlineColor=Color3.fromRGB(255,100,110);highlight.FillTransparency=0.7;highlight.Parent=gfx
 local function visuals()
@@ -1906,7 +2044,7 @@ local function hop(mode)
     queue();pcall(TS.TeleportToPlaceInstance,TS,game.PlaceId,id,lp)
 end
 local tabs={"Home","Main","Training","Animals","Upgrades","Event","Rewards","Teleport","Visuals","Player","Dashboard","Webhook","Settings"}
-local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.1",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
+local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.2",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
 Hub:Home("Home")
 local controls={}
 local refreshing=true
@@ -2041,7 +2179,6 @@ toggle("Visuals","Highlight","Highlight Target")
 dropdown("Visuals","SpawnAlert","Rare Spawn Alert From",choices("Off",tiers))
 dropdown("Visuals","CatchAlert","Catch Alert From",choices("Off",tiers))
 toggle("Visuals","ServerCatch","Other Players' Rare Catches")
-toggle("Visuals","CatchPopup","Animal Catch Popup")
 section("Visuals","Pets")
 toggle("Visuals","HideMine","Hide My Pets")
 toggle("Visuals","HideOthers","Hide Others' Pets")
@@ -2067,7 +2204,7 @@ toggle("Player","ReloadTP","Auto Execute on Teleport")
 input("Player","ReloadURL","Own Script URL","https://...")
 section("Dashboard","Session Stats")
 local labels={}
-for _,key in ipairs({"Current Activity","Catches","Animals Sold","Animals Owned","Money","Income /s","Range Stage","Range Points","Last Catch","Best Catch","Runtime","Training","Next Gun","Pen Slots","Lucky Snipes","Bounty Progress","Index Count"}) do labels[key]=Hub:Label("Dashboard",key,"-")end
+for _,key in ipairs({"Current Activity","Last Message","Catches","Animals Sold","Animals Owned","Money","Income /s","Range Stage","Range Points","Last Catch","Best Catch","Runtime","Training","Next Gun","Pen Slots","Lucky Snipes","Bounty Progress","Index Count"}) do labels[key]=Hub:Label("Dashboard",key,"-")end
 for _,tier in ipairs(tiers) do labels[tier]=Hub:Label("Dashboard","Detected "..tier,"0")end
 section("Webhook","Discord Webhook")
 toggle("Webhook","Webhook","Enable Webhook")
@@ -2087,7 +2224,7 @@ Hub:Textbox("Settings","Paste Config JSON","Paste JSON","",function(v)pasted=v e
 button("Settings","Apply Pasted Config",function()local ok,t=pcall(Http.JSONDecode,Http,pasted);if ok and type(t)=="table" then merge(t);refresh();save();notify("Config","Applied",true)else notify("Config","Invalid JSON",true)end end,"APPLY")
 button("Settings","Reset Config",function()S=clone(defaults);refresh();save();notify("Config","Reset",true)end,"RESET")
 section("Settings","Interface")
-toggle("Settings","Notify","Notifications")
+toggle("Settings","Notify","Dashboard Alerts")
 button("Settings","Unload",function()A.Stop()end,"UNLOAD")
 Hub:Label("Settings","Reference features","Uwukai / Stizzyyy / Adonis")
 local function updateDashboard()
@@ -2097,7 +2234,7 @@ local function updateDashboard()
     local quest=quests();local done=0;local total=0
     for _,s in ipairs(quest and quest.Slots or {}) do total=total+1;if (s.Got or 0)>=(s.Goal or 1) then done=done+1 end end
     local n=0;for _ in tostring(attr("UnlockedAnimals") or ""):gmatch("[^,]+") do n=n+1 end
-    local v={["Current Activity"]=A.status,Catches=A.caught,["Animals Sold"]=A.sold,["Animals Owned"]=#A.pets,Money=attr("Money") or 0,["Income /s"]=attr("PetIncome") or 0,["Range Stage"]=stage(edge()-0.01),["Range Points"]=attr("ScopePoints") or 0,["Last Catch"]=A.last or "-",["Best Catch"]=A.best,Runtime=string.format("%02d:%02d:%02d",math.floor(t/3600),math.floor(t/60)%60,t%60),Training=attr("AfkTraining") and "Active" or "Idle",["Next Gun"]=g and tostring(g[2]) or "None",["Pen Slots"]=eq.."/"..tostring(A.state.MaxEquipped or 0),["Lucky Snipes"]=attr("LuckySnipes") or 0,["Bounty Progress"]=done.."/"..total,["Index Count"]=n}
+    local v={["Current Activity"]=A.status,["Last Message"]=A.lastNotice or "-",Catches=A.caught,["Animals Sold"]=A.sold,["Animals Owned"]=#A.pets,Money=attr("Money") or 0,["Income /s"]=attr("PetIncome") or 0,["Range Stage"]=stage(edge()-0.01),["Range Points"]=attr("ScopePoints") or 0,["Last Catch"]=A.last or "-",["Best Catch"]=A.best,Runtime=string.format("%02d:%02d:%02d",math.floor(t/3600),math.floor(t/60)%60,t%60),Training=attr("AfkTraining") and "Active" or "Idle",["Next Gun"]=g and tostring(g[2]) or "None",["Pen Slots"]=eq.."/"..tostring(A.state.MaxEquipped or 0),["Lucky Snipes"]=attr("LuckySnipes") or 0,["Bounty Progress"]=done.."/"..total,["Index Count"]=n}
     for _,tier in ipairs(tiers) do v[tier]=A.counts[tier] or 0 end
     for k,x in pairs(v) do labels[k].Text=tostring(x) end
 end
