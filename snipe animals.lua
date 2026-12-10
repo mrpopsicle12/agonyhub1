@@ -1304,7 +1304,7 @@ local function mod(n)
 end
 local M={Eggs=mod("Eggs"),Index=mod("AnimalIndex"),Guns=mod("GunShop"),Farm=mod("Farm"),Afk=mod("AfkStation"),Reach=mod("ScopeReach"),Herd=mod("Herd"),Cutscene=mod("ShotCutscene")}
 if M.Eggs and type(M.Eggs.TierOrder)=="table" and #M.Eggs.TierOrder>0 then tiers=table.clone(M.Eggs.TierOrder) end
-local defaults={AutoSnipe=false,SilentSnipe=false,ShotMode="Normal",ShotAnims=true,PinLine=true,MaxRange=true,AutoContinue=true,ShotDelay=0.45,Priority="Rarest",Tiers={},MinRarity="Common",ExactRarity=false,StageMode="All",Stage=1,Whitelist="",Blacklist="",BountyFirst=true,Lucky="Off",AutoIndex=false,AutoTrain=false,AutoTap=true,BoostCD=false,TrainIdle=true,TrainGoal=0,Rotate=false,Snipes=10,TrainTime=60,AutoEquip=false,AutoEggs=false,AutoSell=false,SellMode="Filtered",SellTiers={},SellUpTo="Uncommon",SellBelow=0,SellEvery=20,KeepMutated=true,KeepSize=1.5,KeepCopies=1,KeepList="",AutoGun=false,StopGun=0,AutoDummy=false,AutoPen=false,UpgradePriority="Cheapest first",Reserve=0,AutoBounty=false,FreeReroll=false,AutoTrails=false,BestTrail=false,AutoOffline=false,AutoChest=false,AutoEvent=false,AutoOres=false,FrostClaim=false,AutoYeti=false,AutoGolem=false,ESP=false,EspMin="Common",Highlight=false,SpawnAlert="Off",CatchAlert="Off",ServerCatch=false,CatchPopup=true,Panel=true,HideOthers=false,HideMine=false,SpeedOn=false,WalkSpeed=24,InfJump=false,Noclip=false,TakeOver=true,TakeOverSecs=5,AntiAFK=true,No3D=false,Notify=true,ReloadTP=false,ReloadURL="",HopMode="Random",Webhook=false,WebhookURL="",WebhookTiers={},WebhookMutations={},AutoSave=true,AutoLoad=true,ConfigName="Default",Saved={}}
+local defaults={AutoSnipe=false,SilentSnipe=false,ShotMode="Normal",ShotAnims=false,PinLine=false,MaxRange=false,AutoContinue=false,ShotDelay=0.45,Priority="Rarest",Tiers={},MinRarity="Common",ExactRarity=false,StageMode="All",Stage=1,Whitelist="",Blacklist="",BountyFirst=false,Lucky="Off",AutoIndex=false,AutoTrain=false,AutoTap=false,BoostCD=false,TrainIdle=false,TrainGoal=0,Rotate=false,Snipes=10,TrainTime=60,AutoEquip=false,AutoEggs=false,AutoSell=false,SellMode="Filtered",SellTiers={},SellUpTo="Uncommon",SellBelow=0,SellEvery=20,KeepMutated=false,KeepSize=1.5,KeepCopies=1,KeepList="",AutoGun=false,StopGun=0,AutoDummy=false,AutoPen=false,UpgradePriority="Cheapest first",Reserve=0,AutoBounty=false,FreeReroll=false,AutoTrails=false,BestTrail=false,AutoOffline=false,AutoChest=false,AutoEvent=false,AutoOres=false,FrostClaim=false,AutoYeti=false,AutoGolem=false,ESP=false,EspMin="Common",Highlight=false,SpawnAlert="Off",CatchAlert="Off",ServerCatch=false,CatchPopup=false,HideOthers=false,HideMine=false,SpeedOn=false,WalkSpeed=24,InfJump=false,Noclip=false,TakeOver=false,TakeOverSecs=5,AntiAFK=false,No3D=false,Notify=false,ReloadTP=false,ReloadURL="",HopMode="Random",Webhook=false,WebhookURL="",WebhookTiers={},WebhookMutations={},AutoSave=false,AutoLoad=false,ConfigName="Default",Saved={}}
 local function clone(t) return Http:JSONDecode(Http:JSONEncode(t)) end
 local S=clone(defaults)
 local function path(n) return "AgonySFA_"..tostring(n or S.ConfigName):gsub("[^%w_%-]","_"):sub(1,40)..".json" end
@@ -1318,9 +1318,9 @@ local function read(n)
     if ok then return v end
 end
 local boot=read("Default")
-if boot and boot.AutoLoad~=false then merge(boot) end
+if boot and boot._SFAConfigVersion==2 and boot.AutoLoad==true then merge(boot) end
 local function save()
-    if type(writefile)=="function" then local data=Http:JSONEncode(S);pcall(writefile,path(),data);pcall(writefile,path("Default"),data) end
+    if type(writefile)=="function" then local snapshot=clone(S);snapshot._SFAConfigVersion=2;local data=Http:JSONEncode(snapshot);pcall(writefile,path(),data);pcall(writefile,path("Default"),data) end
 end
 local function attr(n) return lp:GetAttribute(n) end
 local function fire(n,...)
@@ -1356,7 +1356,19 @@ end
 local function hum() local c=lp.Character;return c and c:FindFirstChildOfClass("Humanoid") end
 local function root() local c=lp.Character;return c and c:FindFirstChild("HumanoidRootPart") end
 local function active() return A.running and not A.paused and os.clock()>=A.manual and root() and hum() and hum().Health>0 end
-local function leave() if attr("AfkTraining") then fire("AfkLeave");task.wait(0.35) end end
+local function leave()
+    A.trainingAttemptAt=nil
+    if not attr("AfkTraining") then A.trainingManaged=false;return true end
+    fire("AfkLeave")
+    local started=os.clock()
+    while attr("AfkTraining") and os.clock()-started<3 do
+        if not A.running then break end
+        task.wait(0.1)
+        if attr("AfkTraining") and os.clock()-started>1.2 and due("leaveRetry",1.2) then fire("AfkLeave") end
+    end
+    if not attr("AfkTraining") then A.trainingManaged=false;return true end
+    return false
+end
 local function stand(cf)
     local h,r=hum(),root()
     if not cf or not h or not r then return false end
@@ -1377,9 +1389,20 @@ local function line()
     local pos=z.CFrame:PointToWorldSpace(Vector3.new(0,z.Size.Y/2,0))
     return CFrame.lookAt(pos,pos+facing.Unit)
 end
+local function stationZone()
+    local folder=workspace:FindFirstChild("AfkStations")
+    local s=folder and (folder:FindFirstChild(tostring(lp.UserId)) or ownedModel("AfkStations"))
+    return s and (s:FindFirstChild("Zone") or s:FindFirstChild("Zone",true))
+end
 local function station()
-    local s=ownedModel("AfkStations");local z=s and s:FindFirstChild("Zone")
-    return pivot(z)
+    local z=stationZone()
+    if not z then return end
+    if z:IsA("Model") then
+        local ok,cf=pcall(z.GetBoundingBox,z)
+        if ok then return CFrame.new(cf.Position) end
+    end
+    local cf=pivot(z)
+    return cf and CFrame.new(cf.Position) or nil
 end
 local function pen()
     local f=ownedModel("Farms");local a=f and f:GetAttribute("Area");local size=f and f:GetAttribute("AreaSize")
@@ -1582,19 +1605,68 @@ local function claims()
 end
 listen("OfflineEarnings",function(a,b) if S.AutoOffline and type(a)=="number" and a>0 then fire("OfflineEarnings","claim") end end)
 local function train()
-    A.status="Training"
-    if attr("AfkTraining") then return end
-    if (attr("AfkTargetLevel") or 0)<=0 and due("firstDummy",5) then fire("AfkUpgrade");task.wait(0.5) end
-    local cf=station();if cf then stand(cf) else A.status="Training station missing" end
+    if not S.AutoTrain or not active() then return end
+    A.trainingManaged=true
+    if attr("AfkTraining") then A.status="Training";A.trainingAttemptAt=nil;return end
+    A.status="Entering training circle"
+    if not due("trainEntry",4) then return end
+    local cf=station()
+    if not cf and (tonumber(attr("AfkTargetLevel")) or 0)<=0 and S.AutoDummy and due("firstDummy",5) then
+        fire("AfkUpgrade");task.wait(0.6);cf=station()
+    end
+    if not cf then A.status="Training station missing or not unlocked";return end
+    local h,r=hum(),root()
+    if not h or not r then return end
+    if not A.scope then
+        local ps=lp:FindFirstChild("PlayerScripts")
+        local client=ps and ps:FindFirstChild("Client")
+        local node=client and client:FindFirstChild("Scope")
+        if node then local ok,v=pcall(require,node);if ok then A.scope=v end end
+    end
+    if A.scope and type(A.scope.exit)=="function" then pcall(A.scope.exit) end
+    local z=stationZone()
+    local flat=(Vector3.new(r.Position.X,cf.Position.Y,r.Position.Z)-cf.Position).Magnitude
+    if flat<=10 then
+        local away=line()
+        if away then stand(away);task.wait(0.65)
+        else
+            local width=8
+            if z and z:IsA("BasePart") then width=math.max(z.Size.X,z.Size.Z)/2+4 elseif z and z:IsA("Model") then local ok,_,size=pcall(z.GetBoundingBox,z);if ok then width=math.max(size.X,size.Z)/2+4 end end
+            stand(cf*CFrame.new(width,0,0));task.wait(0.65)
+        end
+    end
+    if not S.AutoTrain or not active() then return end
+    cf=station()
+    if not cf or not stand(cf) then return end
+    A.trainingAttemptAt=os.clock()
+    local started=os.clock()
+    while S.AutoTrain and active() and not attr("AfkTraining") and os.clock()-started<3 do task.wait(0.15) end
+    if attr("AfkTraining") then A.status="Training";A.trainingAttemptAt=nil
+    else A.status="Training circle not registered - retrying" end
 end
 local function onLine()
     local cf,r=line(),root();return cf and r and (Vector3.new(r.Position.X,cf.Position.Y,r.Position.Z)-cf.Position).Magnitude<6
 end
 local function prepareLine()
-    if onLine() then return true end
-    leave();if attr("HeldPet") or attr("HeldEgg") then fire("EggAction","Hold",false) end
-    if not S.PinLine then return false end
-    if stand(line()) then task.wait(0.5);return onLine() end
+    if attr("AfkTraining") or A.trainingManaged then
+        if not leave() then
+            if active() and due("leaveMove",2) then stand(line());task.wait(0.6) end
+            if attr("AfkTraining") then A.status="Leaving training";return false end
+            A.trainingManaged=false
+        end
+    end
+    if not active() then return false end
+    if onLine() then
+        if S.PinLine and due("pinLine",2) then
+            local cf,r=line(),root()
+            if cf and r and (Vector3.new(r.Position.X,cf.Position.Y,r.Position.Z)-cf.Position).Magnitude>2 then stand(cf) end
+        end
+        return true
+    end
+    if attr("HeldPet") or attr("HeldEgg") then fire("EggAction","Hold",false) end
+    if not due("scopeEntry",1.2) then return false end
+    if stand(line()) then task.wait(0.65);return active() and onLine() end
+    return false
 end
 local function shoot(t)
     if not t.model.Parent or not active() then return end
@@ -1603,8 +1675,10 @@ local function shoot(t)
         if want~=(attr("LuckySnipeOff")~=true) then fire("LuckySnipeSwitch",want) end
     end
     if S.ShotMode=="Normal" and not S.SilentSnipe then
-        local pg=lp:FindFirstChild("PlayerGui");local scope=pg and pg:FindFirstChild("Scope")
-        if scope and scope:IsA("ScreenGui") and not scope.Enabled then return end
+        local pg=lp:FindFirstChild("PlayerGui");local hunt=pg and pg:FindFirstChild("Hunt")
+        if hunt and hunt:IsA("ScreenGui") and not hunt.Enabled then
+            if not due("scopeWait",1.2) then return end
+        end
     end
     if S.ShotAnims and not S.SilentSnipe then fire("ShotFx",t.box.Position) end
     fire("HerdShoot",t.id)
@@ -1628,28 +1702,49 @@ local function main()
     if S.AutoEggs and due("egg",12) then hatch() end
     if due("upgrade",5) then upgrade() end
     if due("claims",15) then claims() end
-    if S.Rotate and S.AutoTrain and S.AutoSnipe then
-        if A.phase=="Snipe" and A.rotation>=S.Snipes then A.phase="Train";A.phaseAt=os.clock() end
-        if A.phase=="Train" and os.clock()-A.phaseAt>=S.TrainTime then A.phase="Snipe";A.rotation=0 end
-    else A.phase="Snipe" end
     local sniping=S.AutoSnipe or S.AutoIndex
     if S.AutoBounty then
         local q=quests()
         for _,slot in ipairs(q and q.Slots or {}) do
-            if (slot.Got or 0)<(slot.Goal or 1) then
-                if slot.Id=="Train" then train();return end
-                sniping=true
-            end
+            if slot.Id~="Train" and (slot.Got or 0)<(slot.Goal or 1) then sniping=true;break end
         end
     end
-    if S.AutoTrain and (not sniping or A.phase=="Train" or (S.TrainGoal>0 and stage(edge()-0.01)<S.TrainGoal)) then train();return end
+    local hunting=sniping or S.AutoOres
+    local now=os.clock()
+    if S.Rotate and S.AutoTrain and sniping then
+        if A.phase=="Snipe" and A.rotation>=S.Snipes then A.phase="Train";A.phaseAt=now end
+        if A.phase=="Train" and now-A.phaseAt>=S.TrainTime then A.phase="Snipe";A.rotation=0;A.scanUntil=now+4 end
+    else A.phase="Snipe";A.rotation=0 end
+    local goal=S.TrainGoal>0 and (tonumber(attr("ReachStage")) or stage(edge()-0.01))<S.TrainGoal
+    local dedicated=S.AutoTrain and (not hunting or A.phase=="Train" or goal)
+    if dedicated then A.idleTrainUntil=nil;train();return end
+    if not S.AutoTrain or not S.TrainIdle then A.idleTrainUntil=nil end
+    if S.AutoTrain and S.TrainIdle and A.idleTrainUntil then
+        if now<A.idleTrainUntil then train();return end
+        A.idleTrainUntil=nil;A.scanUntil=now+5
+    end
+    if not hunting then
+        if A.trainingManaged then
+            if not leave() then
+                local cf=station()
+                if active() and cf and due("leaveMove",2) then stand(cf*CFrame.new(12,0,0)) end
+                A.status="Leaving training";return
+            end
+        end
+        A.status="Idle";return
+    end
+    if not prepareLine() then A.status="Moving to shooting line";return end
     if os.clock()<A.lock or os.clock()-A.shot<math.max(0.35,S.ShotDelay) then return end
     if ore() then return end
     if sniping then
         local t=target()
-        if not t then A.status="No matching animal";if S.AutoTrain and S.TrainIdle then train() end;return end
-        if prepareLine() then shoot(t) else A.status="Waiting on shooting line" end
-    elseif not S.AutoTrain then A.status="Idle" end
+        if t then A.scanUntil=nil;shoot(t);return end
+        A.status="Scanning for animals"
+        if not A.scanUntil then A.scanUntil=os.clock()+5 end
+        if S.AutoTrain and S.TrainIdle and os.clock()>=A.scanUntil then
+            A.idleTrainUntil=os.clock()+8;A.scanUntil=nil;train()
+        end
+    end
 end
 local function events()
     if not active() then return end
@@ -1704,6 +1799,8 @@ local function boost()
     end
 end
 local pg=lp:WaitForChild("PlayerGui")
+local previousVisuals=pg:FindFirstChild("AgonySFAVisuals")
+if previousVisuals then previousVisuals:Destroy() end
 local gfx=Instance.new("ScreenGui")
 gfx.Name="AgonySFAVisuals";gfx.ResetOnSpawn=false;gfx.Parent=pg
 local popLayer=Instance.new("Frame")
@@ -1809,14 +1906,17 @@ local function hop(mode)
     queue();pcall(TS.TeleportToPlaceInstance,TS,game.PlaceId,id,lp)
 end
 local tabs={"Home","Main","Training","Animals","Upgrades","Event","Rewards","Teleport","Visuals","Player","Dashboard","Webhook","Settings"}
-local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.0",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
+local Hub=AgonyUI.Create({Id="AgonyHubSFA",Version="SFA 1.1",Developer="mrpopsicle12",HideUsername=true,DiscordURL="https://discord.gg/rfmnS7qEez",TikTokURL="https://www.tiktok.com/@mrpopscle12",Tabs=tabs,Descriptions={Main="Sniping and targeting",Animals="Pen, eggs and selling",Event="Frost and Snow Globe",Settings="Persistent configuration"},OpenOnLoad=true,LoadingTime=3,LogoURL="https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",TabIcons={Home="rbxassetid://10723407389",Main="rbxassetid://10723424838",Animals="rbxassetid://10723345518",Event="rbxassetid://10734918735",Teleport="rbxassetid://10734910680",Settings="rbxassetid://10734950309"}})
 Hub:Home("Home")
 local controls={}
 local refreshing=true
 local function change(k,v)
     if refreshing then return end
     S[k]=v
-    if k=="No3D" then rendering(v) elseif k=="HideOthers" then visibility("ShowOtherPets",not v) elseif k=="HideMine" then visibility("ShowMyPets",not v) end
+    if k=="AutoTrain" then A.idleTrainUntil=nil;A.phase="Snipe";A.rotation=0;A.scanUntil=nil end
+    if k=="AutoSnipe" or k=="AutoIndex" then A.scanUntil=nil;A.idleTrainUntil=nil end
+    if v==true and (k=="AutoTrain" or k=="AutoSnipe" or k=="AutoIndex" or k=="AutoOres") then A.paused=false end
+    if k=="No3D" then rendering(v) elseif k=="HideOthers" then visibility("ShowOtherPets",not v);A.lastHideOthers=v elseif k=="HideMine" then visibility("ShowMyPets",not v);A.lastHideMine=v end
     if S.AutoSave or k=="AutoSave" or k=="AutoLoad" then save() end
 end
 local function toggle(tab,k,n)
@@ -1853,7 +1953,10 @@ local function refresh()
     for k,f in pairs(controls) do pcall(f,S[k]) end
     refreshing=false
     rendering(S.No3D)
-    visibility("ShowOtherPets",not S.HideOthers);visibility("ShowMyPets",not S.HideMine)
+    if S.HideOthers or A.lastHideOthers then visibility("ShowOtherPets",not S.HideOthers) end
+    if S.HideMine or A.lastHideMine then visibility("ShowMyPets",not S.HideMine) end
+    A.lastHideOthers=S.HideOthers;A.lastHideMine=S.HideMine
+    A.idleTrainUntil=nil;A.scanUntil=nil;A.phase="Snipe";A.rotation=0
 end
 local function choices(first,arr)
     local out={first};for _,v in ipairs(arr) do out[#out+1]=v end;return out
@@ -1863,7 +1966,7 @@ local function enqueue(fn)
 end
 section("Main","Quick Start")
 button("Main","Start Farming",function() for _,k in ipairs({"AutoSnipe","AutoTrain","TrainIdle","AutoTap","AutoEquip","AutoGun","AutoDummy","AutoPen","AutoBounty","AutoTrails","AutoOffline"}) do S[k]=true end;A.paused=false;refresh();save() end,"START")
-button("Main","Stop Everything",function() for k,v in pairs(S) do if type(v)=="boolean" and k:match("^Auto") and k~="AutoSave" and k~="AutoLoad" then S[k]=false end end;S.Rotate=false;S.BoostCD=false;S.FrostClaim=false;A.paused=true;refresh();save();leave()end,"STOP")
+button("Main","Stop Everything",function() for k,v in pairs(S) do if type(v)=="boolean" and k:match("^Auto") and k~="AutoSave" and k~="AutoLoad" then S[k]=false end end;S.Rotate=false;S.BoostCD=false;S.FrostClaim=false;A.paused=true;A.jobs={};refresh();save();leave()end,"STOP")
 button("Main","Pause / Resume",function() A.paused=not A.paused end)
 section("Main","Sniping")
 for _,v in ipairs({{"AutoSnipe","Auto Snipe"},{"SilentSnipe","Silent Snipe"},{"ShotAnims","Shot Animations"},{"PinLine","Pin To Line"},{"MaxRange","Max Scope Range"},{"AutoContinue","Auto Click to Continue"}}) do toggle("Main",v[1],v[2]) end
@@ -1963,11 +2066,9 @@ Hub:Textbox("Player","Join Server ID","Job ID","",function(v,enter)if enter and 
 toggle("Player","ReloadTP","Auto Execute on Teleport")
 input("Player","ReloadURL","Own Script URL","https://...")
 section("Dashboard","Session Stats")
-toggle("Dashboard","Panel","Live Dashboard")
 local labels={}
 for _,key in ipairs({"Current Activity","Catches","Animals Sold","Animals Owned","Money","Income /s","Range Stage","Range Points","Last Catch","Best Catch","Runtime","Training","Next Gun","Pen Slots","Lucky Snipes","Bounty Progress","Index Count"}) do labels[key]=Hub:Label("Dashboard",key,"-")end
 for _,tier in ipairs(tiers) do labels[tier]=Hub:Label("Dashboard","Detected "..tier,"0")end
-local panel=Instance.new("TextLabel");panel.Name="AgonyDashboard";panel.Size=UDim2.fromOffset(250,102);panel.Position=UDim2.new(0,12,0.5,-50);panel.BackgroundColor3=Color3.fromRGB(18,14,17);panel.BackgroundTransparency=0.15;panel.TextColor3=Color3.fromRGB(255,180,180);panel.TextSize=13;panel.Font=Enum.Font.GothamBold;panel.TextWrapped=true;panel.Parent=gfx
 section("Webhook","Discord Webhook")
 toggle("Webhook","Webhook","Enable Webhook")
 input("Webhook","WebhookURL","Webhook URL","Discord webhook")
@@ -1999,8 +2100,6 @@ local function updateDashboard()
     local v={["Current Activity"]=A.status,Catches=A.caught,["Animals Sold"]=A.sold,["Animals Owned"]=#A.pets,Money=attr("Money") or 0,["Income /s"]=attr("PetIncome") or 0,["Range Stage"]=stage(edge()-0.01),["Range Points"]=attr("ScopePoints") or 0,["Last Catch"]=A.last or "-",["Best Catch"]=A.best,Runtime=string.format("%02d:%02d:%02d",math.floor(t/3600),math.floor(t/60)%60,t%60),Training=attr("AfkTraining") and "Active" or "Idle",["Next Gun"]=g and tostring(g[2]) or "None",["Pen Slots"]=eq.."/"..tostring(A.state.MaxEquipped or 0),["Lucky Snipes"]=attr("LuckySnipes") or 0,["Bounty Progress"]=done.."/"..total,["Index Count"]=n}
     for _,tier in ipairs(tiers) do v[tier]=A.counts[tier] or 0 end
     for k,x in pairs(v) do labels[k].Text=tostring(x) end
-    panel.Visible=S.Panel
-    panel.Text="AGONY HUB | SFA\n"..A.status.."\nCaught: "..A.caught.."  |  Sold: "..A.sold.."\nBest: "..A.best.."\nRuntime: "..v.Runtime
 end
 function A.Stop()
     if not A.running then return end
