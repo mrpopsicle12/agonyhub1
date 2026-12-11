@@ -393,16 +393,31 @@ Color = C.red,
 Thickness = 1.2,
 Transparency = 0.15
 })
-local version = label(
-side,
-tostring(options.Version or ""),
-UDim2.fromOffset(120, 16),
-UDim2.fromOffset(63, 36),
-10
-)
-version.TextColor3 = C.blue
-version.Visible = version.Text ~= ""
-if not version.Visible then title.Position=UDim2.fromOffset(63,23) end
+local gameNameLabel=label(side,"Detecting game...",UDim2.fromOffset(118,16),UDim2.fromOffset(63,36),10)
+gameNameLabel.TextColor3=C.blue
+gameNameLabel.TextTruncate=Enum.TextTruncate.AtEnd
+local version=label(side,tostring(options.Version or ""),UDim2.fromOffset(118,13),UDim2.fromOffset(63,50),9)
+version.TextColor3=C.muted
+version.TextTruncate=Enum.TextTruncate.AtEnd
+version.Visible=version.Text~=""
+task.spawn(function()
+    local detected
+    if game.PlaceId>0 then
+        local ok,info=pcall(function()
+            return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId,Enum.InfoType.Asset)
+        end)
+        if ok and type(info)=="table" and type(info.Name)=="string" and info.Name:match("%S") then detected=info.Name end
+    end
+    if not detected then
+        local fallback=game.Name
+        if type(fallback)=="string" and fallback:match("%S") and fallback~="Game" and fallback~="Place" then
+            detected=fallback
+        else
+            detected=game.PlaceId>0 and ("Place "..tostring(game.PlaceId)) or "Roblox"
+        end
+    end
+    if alive and gameNameLabel.Parent then gameNameLabel.Text=detected end
+end)
 stroke(sideLogo, C.red, 0.2)
 local navCaption = label(side, "  NAVIGATION", UDim2.fromOffset(164, 20), UDim2.fromOffset(12, 65), 10)
 navCaption.TextColor3 = C.muted
@@ -417,10 +432,11 @@ end
 table.insert(names,"Settings")
 local desc = options.Descriptions or {}
 do
-local navTop,navBottom=92,12
+local navTop,navBottom=92,66
 local visibleHeight=BASE_H-navTop-navBottom
+local regularCount=#names-1
 local rowHeight=42
-local canvasHeight=#names*rowHeight+math.max(0,#names-1)*2+8
+local canvasHeight=regularCount*rowHeight+math.max(0,regularCount-1)*2+8
 local tabScroll=ui("ScrollingFrame",side,{
 Name="AgonyTabScroll",Active=true,ScrollingEnabled=true,
 Size=UDim2.new(1,-16,1,-navTop-navBottom),Position=UDim2.fromOffset(8,navTop),
@@ -430,9 +446,14 @@ CanvasSize=UDim2.fromOffset(0,canvasHeight)
 })
 ui("UIPadding",tabScroll,{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,4)})
 ui("UIListLayout",tabScroll,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2),HorizontalAlignment=Enum.HorizontalAlignment.Center})
+local settingsDock=ui("Frame",side,{
+Name="SettingsDock",Size=UDim2.new(1,-16,0,52),Position=UDim2.new(0,8,1,-60),BackgroundTransparency=1
+})
+ui("Frame",settingsDock,{Size=UDim2.new(1,-10,0,1),Position=UDim2.fromOffset(5,0),BackgroundColor3=C.line,BorderSizePixel=0})
 for i,name in ipairs(names) do
+local pinned=name=="Settings"
 local h=rowHeight
-local b=button(tabScroll,"",UDim2.new(1,-10,0,h))
+local b=button(pinned and settingsDock or tabScroll,"",UDim2.new(1,-10,0,h),pinned and UDim2.fromOffset(5,7) or nil)
 b.LayoutOrder=i
 local symbols={Home="⌂",Settings="⚙",Main="▦",Farm="◆",Egg="◇",Boss="✦",Trade="⇄",Event="★",Island="⌖"}
 local index=label(b,symbols[name] or string.format("%02d",i),UDim2.new(0,34,1,0),UDim2.fromOffset(7,0),25)
@@ -1706,7 +1727,7 @@ end
 Hub.Home = Hub.Dashboard
 Hub.Pages = pages
 Hub.Theme = C
-local duration = math.clamp(tonumber(options.LoadingTime) or 0.5,0,0.5)
+local duration = math.clamp(tonumber(options.LoadingTime) or 3,0,3)
 local started = loadingStarted
 local function finish()
     if not alive or screen.Parent ~= pg then return end
@@ -1743,7 +1764,7 @@ local Hub = AgonyUI.Create({
     Tabs = {"Home", "Settings"},
     Descriptions = {Settings = "Preferences"},
     OpenOnLoad = true,
-    LoadingTime = 0.5,
+    LoadingTime = 3,
     Logo = "",
     LogoURL = "https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",
     UseCustomCommunityIcons = false,
