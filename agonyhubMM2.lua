@@ -329,6 +329,17 @@ local function viewport()
     local cam=workspace.CurrentCamera
     return cam and cam.ViewportSize or Vector2.new(BASE_W+20,BASE_H+20)
 end
+local function detectDevice()
+    local v=viewport()
+    local short,long=math.min(v.X,v.Y),math.max(v.X,v.Y)
+    local ok,platform=pcall(function() return UIS:GetPlatform() end)
+    local platformName=ok and tostring(platform):lower() or ""
+    if platformName:find("windows",1,true) or platformName:find("osx",1,true) or platformName:find("linux",1,true) then return "PC" end
+    local mobile=platformName:find("android",1,true) or platformName:find("ios",1,true)
+    if not mobile and (not UIS.TouchEnabled or (UIS.KeyboardEnabled and UIS.MouseEnabled)) then return "PC" end
+    if short>=600 and long/math.max(short,1)<1.75 then return "Tablet" end
+    return "Phone"
+end
 local function clampWindow()
     local v=viewport()
     local margin=math.min(10,v.X/4,v.Y/4)
@@ -342,6 +353,7 @@ local function clampWindow()
 end
 local function resize()
     local v=viewport()
+    screen:SetAttribute("DeviceType",detectDevice())
     local margin=math.min(10,v.X/4,v.Y/4)
     local fit=math.max(0.01,math.min((v.X-2*margin)/BASE_W,(v.Y-2*margin)/BASE_H,1))
     scale.Scale=fit*uiScalePercent/100
@@ -971,7 +983,7 @@ showPage(name)
 end)
 end
 showPage(names[1])
-local function draggable(target, handle, scaled)
+local function draggable(target, handle, scaled, afterMove)
 local moving = false
 local inputRef
 local start
@@ -1009,6 +1021,7 @@ origin.Y.Scale,
 origin.Y.Offset + d.Y / f
 )
 if target==window then clampWindow() end
+if afterMove then afterMove() end
 end)
 on(UIS.InputEnded, function(input)
 if input == inputRef or (inputRef and input.UserInputType == Enum.UserInputType.MouseButton1 and inputRef.UserInputType == Enum.UserInputType.MouseButton1) then
@@ -1074,6 +1087,60 @@ end)
 on(close.Activated, function()
 window.Visible = false
 end)
+function Hub:GetDeviceType() return detectDevice() end
+function Hub:CreateFloatingToggle(name,onPressed)
+    local wanted,enabled=false,false
+    local floating=rounded(ui("TextButton",screen,{
+        Name="Agony"..name:gsub("%W","").."Floating",ZIndex=25,AnchorPoint=Vector2.new(0.5,0.5),
+        Size=UDim2.fromOffset(120,44),Position=UDim2.fromScale(0.84,0.24),
+        BackgroundColor3=C.card,BorderSizePixel=0,Text="",TextColor3=C.white,
+        TextSize=13,Font=Enum.Font.GothamBold,AutoButtonColor=false,Active=true,Visible=false
+    }),10)
+    local edge=stroke(floating,C.line,0.1,1.5)
+    local function clamp()
+        local v=viewport()
+        if v.X<=0 or v.Y<=0 then return end
+        local p=floating.Position
+        local halfX,halfY=floating.Size.X.Offset/2,floating.Size.Y.Offset/2
+        local margin=math.min(10,v.X/4,v.Y/4)
+        local x=math.clamp(p.X.Scale*v.X+p.X.Offset,math.min(v.X/2,halfX+margin),math.max(v.X/2,v.X-halfX-margin))
+        local y=math.clamp(p.Y.Scale*v.Y+p.Y.Offset,math.min(v.Y/2,halfY+margin),math.max(v.Y/2,v.Y-halfY-margin))
+        floating.Position=UDim2.fromScale(x/v.X,y/v.Y)
+    end
+    local function sizeForDevice()
+        local mode=detectDevice()
+        local v=viewport()
+        local w,h,txt
+        if mode=="Phone" then w,h,txt=116,46,12
+        elseif mode=="Tablet" then w,h,txt=138,52,14
+        else w,h,txt=124,40,13 end
+        floating.Size=UDim2.fromOffset(math.min(w,math.max(1,v.X-20)),math.min(h,math.max(1,v.Y-20)))
+        floating.TextSize=txt
+        floating:SetAttribute("DeviceType",mode)
+        clamp()
+    end
+    local function setState(value)
+        enabled=value==true
+        floating.Text=string.upper(name)..": "..(enabled and "ON" or "OFF")
+        floating.BackgroundColor3=enabled and C.selected or C.card
+        floating.TextColor3=enabled and C.white or C.muted
+        edge.Color=enabled and C.red or C.line
+    end
+    local function setVisible(value)
+        wanted=value==true
+        floating.Visible=wanted and float.Visible
+        if floating.Visible then sizeForDevice() end
+    end
+    local moved=draggable(floating,floating,false,clamp)
+    on(floating.Activated,function()
+        if not moved() and floating.Visible then onPressed() end
+    end)
+    on(screen:GetPropertyChangedSignal("AbsoluteSize"),sizeForDevice)
+    on(float:GetPropertyChangedSignal("Visible"),function() setVisible(wanted) end)
+    sizeForDevice()
+    setState(false)
+    return setVisible,setState
+end
 do
     local glowClock = 0
     local glowAccum = 0
@@ -2045,7 +2112,7 @@ local Players=game:GetService("Players")
 local RS=game:GetService("RunService")
 local Storage=game:GetService("ReplicatedStorage")
 local LP=Players.LocalPlayer
-local state={AutoCoins=false,CoinDelay=1,BagFullAction="Wait",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false}
+local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,BagFullAction="Wait",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false,Invisible=false,InvisibleButton=false}
 local function read(k,d) if state[k]==nil then return d end return state[k] end
 local function toggleUI(tab,name,k)
     return Hub:Toggle(tab,name,state[k]==true,function(v) state[k]=v end)
@@ -2078,6 +2145,7 @@ local function parts(p) return Characters.parts(p) end
 local function localParts() return Characters.localParts(LP) end
 local function ping() return Network.ping(LP) end
 local Pathfinding=game:GetService("PathfindingService")
+local FarmTween=game:GetService("TweenService")
 local mover={Owner=nil,Token=0}
 local function stopWalking()
     local root,humanoid=localParts()
@@ -2089,13 +2157,10 @@ function mover.Stop()
     local owned=mover.Owner~=nil
     mover.Token=mover.Token+1
     mover.Owner=nil
-    if mover.GlideConstraint then
-        pcall(function() mover.GlideConstraint:Destroy() end)
-        mover.GlideConstraint=nil
-    end
-    if mover.GlideAttachment then
-        pcall(function() mover.GlideAttachment:Destroy() end)
-        mover.GlideAttachment=nil
+    if mover.ActiveTween then
+        local tween=mover.ActiveTween
+        mover.ActiveTween=nil
+        pcall(function() tween:Cancel();tween:Destroy() end)
     end
     if owned then stopWalking() end
 end
@@ -2150,84 +2215,104 @@ function mover.Walk(owner,goal,canContinue,tolerance)
     end
     return finish(valid() and close(goal,tolerance or 1))
 end
-function mover.GlideToCoin(goal,canContinue)
+function mover.TweenToCoin(goal,canContinue)
     if mover.Owner=="combat" or typeof(goal)~="Vector3" then return false end
     local root,humanoid=localParts()
     local character=LP.Character
-    if not root or not humanoid or humanoid.Health<=0 or humanoid.WalkSpeed<=0 or humanoid.Sit or humanoid.PlatformStand then return false end
+    if not root or not humanoid or humanoid.Health<=0 or root.Anchored or humanoid.Sit or humanoid.PlatformStand then return false end
     mover.Stop()
     mover.Owner="farm"
     local token=mover.Token
     if mover.Prepare then mover.Prepare() end
     local function valid()
-        return running() and mover.Token==token and mover.Owner=="farm" and LP.Character==character and root.Parent~=nil and humanoid.Health>0 and humanoid.WalkSpeed>0 and not humanoid.Sit and not humanoid.PlatformStand and canContinue()
+        return running() and mover.Token==token and mover.Owner=="farm" and LP.Character==character and root.Parent~=nil and humanoid.Health>0 and not root.Anchored and not humanoid.Sit and not humanoid.PlatformStand and canContinue()
     end
     local function finish(result)
         if mover.Token==token and mover.Owner=="farm" then mover.Stop() end
         return result
     end
-    local function flatDistance(pos)
-        local d=pos-root.Position
-        return Vector2.new(d.X,d.Z).Magnitude,math.abs(d.Y)
-    end
-    local function close(pos,radius)
-        local horizontal,vertical=flatDistance(pos)
-        return horizontal<=radius and vertical<=4.5
-    end
     if not valid() then return finish(false) end
-    if close(goal,0.65) then return finish(true) end
-    local path=Pathfinding:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
-    local ok=pcall(function() path:ComputeAsync(root.Position,goal) end)
-    if not ok or path.Status~=Enum.PathStatus.Success or not valid() then
-        pcall(function() path:Destroy() end)
-        return finish(false)
+    local ignore={}
+    for _,player in ipairs(Players:GetPlayers()) do if player.Character then table.insert(ignore,player.Character) end end
+    local map=round.Map()
+    local coins=map and map:FindFirstChild("CoinContainer")
+    if coins then table.insert(ignore,coins) end
+    local ray=params()
+    ray.FilterDescendantsInstances=ignore
+    pcall(function() ray.RespectCanCollide=true end)
+    local clearance=root.Size.Y/2+math.max(humanoid.HipHeight,0)
+    if humanoid.RigType==Enum.HumanoidRigType.R6 then
+        local leg=character:FindFirstChild("Left Leg") or character:FindFirstChild("Right Leg")
+        clearance=clearance+(leg and leg.Size.Y or 2)
     end
-    local waypoints=path:GetWaypoints()
-    pcall(function() path:Destroy() end)
-    if #waypoints==0 then return finish(false) end
-    local attachment=Instance.new("Attachment")
-    mover.GlideAttachment=attachment
-    attachment.Name="AgonyCoinGlideAttachment"
-    attachment.Parent=root
-    local velocity=Instance.new("LinearVelocity")
-    mover.GlideConstraint=velocity
-    velocity.Name="AgonyCoinGlide"
-    velocity.Attachment0=attachment
-    velocity.RelativeTo=Enum.ActuatorRelativeTo.World
-    velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Plane
-    velocity.PrimaryTangentAxis=Vector3.new(1,0,0)
-    velocity.SecondaryTangentAxis=Vector3.new(0,0,1)
-    velocity.ForceLimitsEnabled=true
-    velocity.MaxForce=math.max(root.AssemblyMass,1)*100
-    velocity.PlaneVelocity=Vector2.zero
-    velocity.Parent=root
-    local speed=math.clamp(humanoid.WalkSpeed,1,16)
-    local totalDeadline=os.clock()+20
-    local function approach(pos,radius,jump)
-        if jump and valid() then humanoid.Jump=true end
-        local distance=flatDistance(pos)
-        local deadline=math.min(totalDeadline,os.clock()+math.clamp(distance/speed+2,2,5))
-        while valid() and os.clock()<deadline do
-            if close(pos,radius) then velocity.PlaneVelocity=Vector2.zero;return true end
-            local delta=pos-root.Position
-            local flat=Vector2.new(delta.X,delta.Z)
-            if flat.Magnitude>0.05 then
-                velocity.PlaneVelocity=flat.Unit*math.min(speed,math.max(1.5,flat.Magnitude*4))
-            else
-                velocity.PlaneVelocity=Vector2.zero
-            end
-            RS.Heartbeat:Wait()
+    clearance=math.max(2,clearance)
+    local function groundAt(point)
+        local hit=workspace:Raycast(point+Vector3.new(0,1,0),Vector3.new(0,-25,0),ray)
+        if hit and hit.Normal.Y>=0.5 then return hit.Position.Y end
+    end
+    local function aboveFloor(point,offset)
+        local floor=groundAt(point)
+        if not floor then return nil end
+        return Vector3.new(point.X,math.max(point.Y+offset,floor+clearance),point.Z)
+    end
+    local target=aboveFloor(goal,-2.8)
+    if not target then return finish(false) end
+    local function routeClear(from,to)
+        local delta=to-from
+        if delta.Magnitude<0.05 then return true end
+        local direction=delta
+        if workspace:Raycast(from,direction,ray) then return false end
+        local steps=math.max(1,math.ceil(delta.Magnitude/3))
+        for i=1,steps do
+            local point=from:Lerp(to,i/steps)
+            local floor=groundAt(point)
+            if not floor or point.Y<floor+clearance-0.5 then return false end
         end
-        if valid() then velocity.PlaneVelocity=Vector2.zero end
-        return false
+        return true
     end
-    for i,waypoint in ipairs(waypoints) do
-        if not valid() or os.clock()>=totalDeadline then return finish(false) end
-        local radius=i==#waypoints and 0.65 or 1.5
-        if not close(waypoint.Position,radius) and not approach(waypoint.Position,radius,waypoint.Action==Enum.PathWaypointAction.Jump) then return finish(false) end
+    local route={}
+    if routeClear(root.Position,target) then
+        route[1]=target
+    else
+        local path=Pathfinding:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=false,WaypointSpacing=4})
+        local computed=pcall(function() path:ComputeAsync(root.Position,target) end)
+        if not computed or path.Status~=Enum.PathStatus.Success or not valid() then
+            pcall(function() path:Destroy() end)
+            return finish(false)
+        end
+        local waypoints=path:GetWaypoints()
+        pcall(function() path:Destroy() end)
+        for _,waypoint in ipairs(waypoints) do
+            local point=aboveFloor(waypoint.Position,0)
+            if not point then return finish(false) end
+            table.insert(route,point)
+        end
+        table.insert(route,target)
     end
-    if valid() and not close(goal,0.65) then approach(goal,0.65,false) end
-    return finish(valid() and close(goal,0.65))
+    local rotation=root.CFrame.Rotation
+    local deadline=os.clock()+25
+    for _,point in ipairs(route) do
+        if not valid() or os.clock()>=deadline then return finish(false) end
+        local distance=(point-root.Position).Magnitude
+        if distance>0.25 then
+            if not routeClear(root.Position,point) then return finish(false) end
+            local duration=math.max(0.05,distance/math.max(state.TravelSpeed,1))
+            local completed=false
+            local tween=FarmTween:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*rotation})
+            mover.ActiveTween=tween
+            local event=tween.Completed:Connect(function(status) completed=status==Enum.PlaybackState.Completed end)
+            tween:Play()
+            local stopAt=math.min(deadline,os.clock()+duration+0.6)
+            while valid() and not completed and os.clock()<stopAt do RS.Heartbeat:Wait() end
+            event:Disconnect()
+            if mover.ActiveTween==tween then
+                mover.ActiveTween=nil
+                pcall(function() tween:Cancel();tween:Destroy() end)
+            end
+            if not valid() or not completed or (root.Position-point).Magnitude>3 then return finish(false) end
+        end
+    end
+    return finish(valid() and (root.Position-target).Magnitude<=3)
 end
 local farm={Done=setmetatable({},{__mode="k"}),Fails={},Avoid=setmetatable({},{__mode="k"}),BagHandled=false,Count=0,LastCollect=0,Status="Off"}
 function farm.BagText() return Farm.describeBags(round.Bags) end
@@ -2274,8 +2359,8 @@ function farm.Step()
     local function valid()
         return running() and state.AutoCoins and round.InRound() and round.Map()==map and Farm.isCoin(nearest) and not dangerAt(nearest.Position)
     end
-    farm.Status="Gliding to coin"
-    local reached=mover.GlideToCoin(nearest.Position,valid)
+    farm.Status="Tweening to coin"
+    local reached=mover.TweenToCoin(nearest.Position,valid)
     if reached and valid() then
         local expires=os.clock()+0.8
         while valid() and farm.Count==before and os.clock()<expires and mover.Owner~="combat" do task.wait(0.05) end
@@ -2386,6 +2471,7 @@ Hub:Section("Main","AUTO FARM")
 local bagStatus=Hub:Label("Main","Coin Bag","Waiting")
 Hub:Toggle("Main","Auto Farm",false,function(v) state.AutoCoins=v;if not v then farm.Surface() end end)
 sliderUI("Main","Seconds Per Coin","CoinDelay",1,5,0.1," s")
+sliderUI("Main","Travel Speed","TravelSpeed",15,60,1,"")
 dropUI("Main","When Bag Is Full","BagFullAction",{"Wait","Reset Character"})
 Hub:Section("Main","FARM SAFETY")
 toggleUI("Main","Avoid Murderer","AvoidMurderer")
@@ -2407,6 +2493,71 @@ Hub:Section("Visual","GUN DROP")
 toggleUI("Visual","Gun Drop Name","GunName")
 toggleUI("Visual","Gun Drop Highlight","GunFill")
 toggleUI("Visual","Gun Drop Outline","GunOutline")
+Hub:Section("Visual","INVISIBLE")
+local invisibleCharacter,invisibleAdded,invisibleRemoving
+local invisibleSaved={}
+local function restoreInvisiblePart(obj)
+    local data=invisibleSaved[obj]
+    if data then
+        pcall(function() if obj.Parent then obj[data.property]=data.original end end)
+        invisibleSaved[obj]=nil
+    end
+end
+local function restoreInvisible()
+    if invisibleAdded then invisibleAdded:Disconnect();invisibleAdded=nil end
+    if invisibleRemoving then invisibleRemoving:Disconnect();invisibleRemoving=nil end
+    for obj in pairs(invisibleSaved) do restoreInvisiblePart(obj) end
+    invisibleCharacter=nil
+end
+local function hideInvisiblePart(obj)
+    local property,value
+    if obj:IsA("BasePart") then property,value="LocalTransparencyModifier",1
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then property,value="Transparency",1
+    elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then property,value="Enabled",false end
+    if not property then return end
+    pcall(function()
+        if not invisibleSaved[obj] then invisibleSaved[obj]={property=property,original=obj[property],value=value} end
+        if obj[property]~=value then obj[property]=value end
+    end)
+end
+local function invisibleStep()
+    local char=LP.Character
+    if not state.Invisible or not char then
+        if invisibleCharacter then restoreInvisible() end
+        return
+    end
+    if invisibleCharacter~=char then
+        restoreInvisible()
+        invisibleCharacter=char
+        for _,obj in ipairs(char:GetDescendants()) do hideInvisiblePart(obj) end
+        invisibleAdded=char.DescendantAdded:Connect(function(obj)
+            if running() and state.Invisible and invisibleCharacter==char then hideInvisiblePart(obj) end
+        end)
+        invisibleRemoving=char.DescendantRemoving:Connect(function(obj) restoreInvisiblePart(obj) end)
+    end
+    for obj,data in pairs(invisibleSaved) do
+        if obj.Parent and obj:IsDescendantOf(char) then
+            pcall(function() if obj[data.property]~=data.value then obj[data.property]=data.value end end)
+        else restoreInvisiblePart(obj) end
+    end
+end
+local setInvisible,showInvisibleButton,paintInvisibleButton
+showInvisibleButton,paintInvisibleButton=Hub:CreateFloatingToggle("Invisible",function()
+    if setInvisible then setInvisible(not state.Invisible) end
+end)
+setInvisible=Hub:Toggle("Visual","Invisible",false,function(v)
+    state.Invisible=v
+    paintInvisibleButton(v)
+    if v then invisibleStep() else restoreInvisible() end
+end)
+Hub:Toggle("Visual","Show Invisible Button",false,function(v)
+    state.InvisibleButton=v
+    showInvisibleButton(v)
+end)
+local invisibleBindName="AgonyMM2Invisible"
+RS:BindToRenderStep(invisibleBindName,Enum.RenderPriority.Camera.Value+2,function()
+    if running() and (state.Invisible or invisibleCharacter) then pcall(invisibleStep) end
+end)
 local colors={Innocent=Color3.fromRGB(60,255,100),Sheriff=Color3.fromRGB(60,120,255),Murderer=Color3.fromRGB(255,60,60),Hero=Color3.fromRGB(255,240,60)}
 local highlights={}
 local gunHighlight,gunBillboard
@@ -2750,6 +2901,8 @@ local function combatStep()
     end
 end
 Hub:OnDestroy(function()
+    pcall(function() RS:UnbindFromRenderStep(invisibleBindName) end)
+    restoreInvisible()
     restoreSpeed()
     restoreNoclip()
     restoreAllHitboxes()
@@ -2764,7 +2917,7 @@ Hub:OnDestroy(function()
     if gunBillboard then gunBillboard:Destroy() end
     restoreXray()
 end)
-connect(LP.CharacterAdded,function() restoreSpeed();restoreNoclip();restoreAllHitboxes();pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
+connect(LP.CharacterAdded,function() restoreInvisible();restoreSpeed();restoreNoclip();restoreAllHitboxes();pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
 task.spawn(function()
     task.wait(3)
     if not running() then return end
