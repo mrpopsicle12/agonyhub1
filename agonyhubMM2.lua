@@ -1821,10 +1821,8 @@ local Hub = AgonyUI.Create({
 Hub:Home("Home")
 local Farm = {}
 local Round = {}
-local Movement = {}
 local Characters = {}
 local Inventory = {}
-local Application = {}
 local Network = {}
 function Round.create(dependencies: RoundDependencies): any
 	local round: any = {
@@ -1992,79 +1990,6 @@ function Inventory.position(instance: any): any
 	if not ok then return nil end
 	return pivot.Position
 end
-function Farm.create(dependencies: FarmDependencies): FarmController
-	local farm = {
-		Done = {}, Fails = {}, Avoid = {}, BagHandled = false,
-		LastCollect = 0, Count = 0, Status = "Off",
-	} :: FarmController
-	local geometry: FarmGeometry = {
-		ReadOption = dependencies.ReadNumber,
-		NewVector = dependencies.NewVector,
-		NewFrame = dependencies.NewFrameAt,
-	}
-	local exposure: ExposureDependencies = {
-		Cache = {}, Players = dependencies.Players, Parameters = dependencies.Parameters,
-		Farm = farm :: { Hidden: (Vector) -> Frame }, Workspace = dependencies.Workspace,
-		RayDirection = dependencies.RayDirection,
-	}
-	local selection: CoinSelectionDependencies = {
-		Round = dependencies.Round :: CoinRound, Farm = farm :: CoinFarm,
-		ReadNumber = dependencies.ReadNumber, ReadBoolean = dependencies.ReadBoolean,
-		Clock = dependencies.Clock, IsCoin = dependencies.IsCoin,
-	}
-	local safeSpot: SafeSpotDependencies = {
-		Farm = farm :: SafeFarm, GroundAt = dependencies.GroundAt,
-		SpawnPoint = dependencies.SpawnPoint, Fallback = dependencies.Fallback,
-	}
-	local hide: HideDependencies = {
-		Mover = dependencies.Mover :: HideMover, Farm = farm :: HideFarm,
-		CharacterParts = dependencies.CharacterParts :: () -> Part?, NewVector = dependencies.NewVector,
-		NewFrame = dependencies.NewFrameAt,
-	}
-	local step: FarmStepDependencies = {
-		Round = dependencies.Round :: FarmRound, Farm = farm :: ActiveFarm,
-		Player = dependencies.Player, Mover = dependencies.Mover :: FarmMover,
-		CharacterParts = dependencies.CharacterParts :: () -> Part?, SpawnPoint = dependencies.SpawnPoint :: () -> Part?,
-		NewVector = dependencies.NewVector, NewFrame = dependencies.NewFrame,
-		ReadOption = dependencies.ReadNumber, IsAlive = dependencies.IsAlive, IsCoin = dependencies.IsCoin,
-		Minimum = dependencies.Minimum, Maximum = dependencies.Maximum, Clock = dependencies.Clock,
-		BaseDelay = dependencies.BaseDelay, Jitter = dependencies.Jitter, Touch = dependencies.Touch,
-		Heartbeat = dependencies.Heartbeat, Wait = dependencies.Wait,
-	}
-	function farm.Enabled() return Farm.wantsCoins(dependencies.ReadBoolean, dependencies.QuestWants) end
-	function farm.BagOf(coin)
-		local coinId = (coin :: AttributeCoin):GetAttribute("CoinID")
-		if not coinId then return nil end
-		return dependencies.Round.Bags[tostring(coinId)] or nil
-	end
-	function farm.BagFull(coin) return Farm.isBagFull(farm.BagOf(coin)) end
-	function farm.AllFull() return Farm.areAllBagsFull(dependencies.Round.Bags) end
-	function farm.BagText() return Farm.describeBags(dependencies.Round.Bags) end
-	function farm.Hidden(position) return Farm.hidden(geometry, position) end
-	function farm.Deep(position) return Farm.deep(geometry, position) end
-	function farm.TouchCF(coin) return Farm.touchFrame(geometry, coin) end
-	function farm.Threat()
-		return Farm.threat(dependencies.ReadBoolean, dependencies.Round, dependencies.PlayerCharacterParts) :: Coin?
-	end
-	function farm.Exposed(coin) return Farm.isExposed(exposure, coin) end
-	function farm.Pick(origin) return Farm.pick(selection, origin) end
-	function farm.SafeSpot() return Farm.safeSpot(safeSpot) end
-	function farm.Surface() Farm.surface(dependencies.Mover :: SurfaceMover, farm :: SurfaceFarm) end
-	function farm.HideHere() Farm.hideHere(hide) end
-	function farm.OnBagFull()
-		Farm.handleBagFull(farm :: FullBagFarm, dependencies.ReadString, dependencies.CharacterParts)
-	end
-	function farm.Step() Farm.step(step) end
-	function farm.Reset() Farm.reset(farm :: FarmState) end
-	return farm
-end
-function Farm.wantsCoins(readOption: (string, boolean) -> boolean, wantsQuest: (string) -> boolean): boolean
-	local isEnabled = readOption("AutoCoins", false)
-	if isEnabled then
-		return isEnabled
-	end
-	return wantsQuest("Coins")
-end
 function Farm.isBagFull(bag: Bag?): boolean
 	if bag == nil then
 		return false
@@ -2109,216 +2034,6 @@ function Farm.describeBags(bags: { [string]: Bag }): string
 	end
 	return table.concat(labels, " | ")
 end
-function Farm.handleBagFull(
-	farm: FullBagFarm,
-	readOption: (string, string) -> string,
-	characterParts: () -> (unknown, Humanoid?)
-)
-	local action = readOption("BagFullAction", "Stay Hidden")
-	if action == "Stay Hidden" then
-		farm.Status = "Bag full | hiding under the map"
-		farm.HideHere()
-	end
-	if action == "Surface" then
-		farm.Status = "Bag full"
-		if not farm.BagHandled then farm.Surface() end
-	end
-	if action == "Reset Character" then
-		farm.Status = "Bag full | reset"
-		if not farm.BagHandled then
-			farm.Surface()
-			local _, humanoid = characterParts()
-			if humanoid then humanoid.Health = 0 end
-		end
-	end
-	farm.BagHandled = true
-end
-function Farm.surface(mover: SurfaceMover, farm: SurfaceFarm)
-	if mover.Owner ~= "farm" then
-		return
-	end
-	mover.Release("farm", farm.SafeSpot())
-end
-function Farm.hidden(geometry: FarmGeometry, position: Vector): Frame
-	local newFrame = geometry.NewFrame
-	local depth = geometry.ReadOption("HideDepth", 8)
-	return newFrame(position - geometry.NewVector(0, depth, 0))
-end
-function Farm.deep(geometry: FarmGeometry, position: Vector): Frame
-	local newFrame = geometry.NewFrame
-	local depth = geometry.ReadOption("HideDepth", 8) + 15
-	return newFrame(position - geometry.NewVector(0, depth, 0))
-end
-function Farm.touchFrame(geometry: FarmGeometry, coin: Coin): Frame
-	local newFrame = geometry.NewFrame
-	local position = coin.Position
-	return newFrame(position - geometry.NewVector(0, 2.8, 0))
-end
-function Farm.threat(
-	readOption: (string, boolean) -> boolean,
-	round: { MyRole: () -> string, Murderer: () -> unknown },
-	characterParts: (unknown) -> (unknown, unknown)
-): unknown
-	if not readOption("AvoidMurderer", true) then return nil end
-	if round.MyRole() == "Murderer" then return nil end
-	local murderer = round.Murderer()
-	local _, root = characterParts(murderer)
-	return root
-end
-function Farm.safeSpot(dependencies: SafeSpotDependencies): Frame?
-	local farm = dependencies.Farm
-	local last = farm.Last
-	local destination = last and last.Parent and dependencies.GroundAt(last.Position)
-	if destination then return destination end
-	if farm.LastPos then
-		destination = dependencies.GroundAt(farm.LastPos)
-		if destination then return destination end
-	end
-	destination = dependencies.SpawnPoint()
-	if destination then return destination end
-	return (dependencies.Fallback())
-end
-function Farm.spawnPoint(dependencies: SpawnDependencies): Frame?
-	local map = dependencies.Round.Map()
-	if not map then return nil end
-	return Farm._spawnIn(map, dependencies)
-end
-function Farm.lobbySpawn(dependencies: LobbySpawnDependencies): Frame?
-	local lobby = dependencies.Workspace:FindFirstChild("Lobby")
-	if not lobby then return nil end
-	return Farm._spawnIn(lobby, dependencies)
-end
-function Farm.groundAt(dependencies: GroundDependencies, position: Vector): Frame?
-	local ground = dependencies.GroundPosition(position)
-	if not ground then return nil end
-	return dependencies.NewFrame(ground + dependencies.Offset) or nil
-end
-function Farm.groundPosition(dependencies: GroundRayDependencies, position: Vector, extra: unknown?): Vector?
-	local ignored = { dependencies.Player.Character }
-	local map = dependencies.Round.Map()
-	if map and map:FindFirstChild("CoinContainer") then
-		table.insert(ignored, map.CoinContainer)
-	end
-	if extra then
-		table.insert(ignored, extra)
-	end
-	dependencies.Parameters.FilterDescendantsInstances = ignored
-	local workspace = dependencies.Workspace
-	local raycast = workspace.Raycast
-	local hit = raycast(workspace, position + dependencies.OriginOffset, dependencies.Direction, dependencies.Parameters)
-	return hit and hit.Position or nil
-end
-function Farm.createLocations(dependencies: any): any
-	local offset = dependencies.NewVector(0, 3.200000047683716, 0)
-	local spawn = { Round = dependencies.Round, Workspace = dependencies.Workspace, NewFrame = dependencies.NewFrame, Offset = offset }
-	local ray = {
-		Player = dependencies.Player,
-		Round = dependencies.Round,
-		Workspace = dependencies.Workspace,
-		Parameters = dependencies.Parameters,
-		OriginOffset = dependencies.NewVector(0, 4, 0),
-		Direction = dependencies.NewVector(0, -40, 0),
-	}
-	local function groundPosition(position: any, extra: any?) return Farm.groundPosition(ray, position, extra) end
-	return {
-		SpawnPoint = function() return Farm.spawnPoint(spawn) end,
-		LobbySpawn = function() return Farm.lobbySpawn(spawn) end,
-		GroundPosition = groundPosition,
-		GroundAt = function(position: any)
-			return Farm.groundAt({ GroundPosition = groundPosition, NewFrame = dependencies.NewFrame, Offset = offset }, position)
-		end,
-	}
-end
-function Farm._spawnIn(map: SpawnMap, dependencies: { NewFrame: (VectorFields) -> Frame?, Offset: Vector }): Frame?
-	local spawns = map:FindFirstChild("Spawns")
-	if not spawns then return nil end
-	local part = spawns:FindFirstChildWhichIsA("BasePart", true)
-	if not part then return nil end
-	return dependencies.NewFrame(part.Position + dependencies.Offset) or nil
-end
-function Farm.hideHere(dependencies: HideDependencies)
-	local mover, farm = dependencies.Mover, dependencies.Farm
-	if mover.Owner == "farm" then
-		if farm.BagHandled then return end
-		mover.Target = dependencies.NewFrame(mover.Current().Position - dependencies.NewVector(0, 15, 0))
-		return
-	end
-	local root = dependencies.CharacterParts()
-	if not root then return end
-	mover.Hold("farm", farm.Deep(root.Position))
-end
-function Farm.run(dependencies: FarmLoopDependencies)
-	while dependencies.IsRunning() do
-		local farm = dependencies.Farm
-		if not farm.Enabled() then
-			if dependencies.Mover.Owner == "farm" then farm.Surface() end
-			farm.Status = "Off"
-			dependencies.Wait(0.3)
-			continue
-		end
-		local ok, raised = pcall(farm.Step)
-		if not ok then
-			dependencies.Log("Farm: " .. tostring(raised))
-			dependencies.Wait(0.5)
-		end
-		dependencies.Wait()
-	end
-end
-function Farm.pick(dependencies: CoinSelectionDependencies, origin: Vector): Coin?
-	local map = dependencies.Round.Map()
-	if not map then
-		return nil
-	end
-	local container = map:FindFirstChild("CoinContainer")
-	if not container then
-		return nil
-	end
-	local farm = dependencies.Farm
-	local threat = farm.Threat()
-	local avoidRadius = dependencies.ReadNumber("AvoidRadius", 20)
-	local skipUpperCoins = dependencies.ReadBoolean("SkipUpperCoins", true)
-	local now = dependencies.Clock()
-	local nearest: Coin? = nil
-	local nearestDistance: number? = nil
-	for _, coin in ipairs(container:GetChildren()) do
-		if not dependencies.IsCoin(coin) then continue end
-		if farm.Done[coin] then continue end
-		if not ((farm.Fails[coin] or 0) < 2) then continue end
-		if not ((farm.Avoid[coin] or 0) < now) then continue end
-		if farm.BagFull(coin) then continue end
-		if threat and (threat.Position - coin.Position).Magnitude < avoidRadius then
-			continue
-		end
-		if skipUpperCoins and farm.Exposed(coin) then
-			continue
-		end
-		local distance = (coin.Position - origin).Magnitude
-		if not nearestDistance or distance < nearestDistance then
-			nearest, nearestDistance = coin, distance
-		end
-	end
-	return nearest
-end
-function Farm.isExposed(dependencies: ExposureDependencies, coin: ExposedCoin): boolean
-	local cached = dependencies.Cache[coin]
-	if cached ~= nil then
-		return cached
-	end
-	local ignored = { coin.Parent }
-	for _, player in ipairs(dependencies.Players:GetPlayers()) do
-		if player.Character then
-			table.insert(ignored, player.Character)
-		end
-	end
-	dependencies.Parameters.FilterDescendantsInstances = ignored
-	local workspace = dependencies.Workspace
-	local raycast = workspace.Raycast
-	local origin = dependencies.Farm.Hidden(coin.Position).Position
-	local hit = raycast(workspace, origin, dependencies.RayDirection, dependencies.Parameters)
-	local isExposed = hit ~= nil
-	dependencies.Cache[coin] = isExposed
-	return isExposed
-end
 function Farm.reset(state: FarmState)
 	table.clear(state.Done)
 	table.clear(state.Fails)
@@ -2326,346 +2041,11 @@ function Farm.reset(state: FarmState)
 	state.BagHandled = false
 	state.Last, state.LastPos = nil, nil
 end
-function Farm.step(dependencies: FarmStepDependencies)
-	local round, farm = dependencies.Round, dependencies.Farm
-	local player, mover = dependencies.Player, dependencies.Mover
-	if not round.InRound() then
-		farm.Status = if round.Info(player) then "You are dead | waiting for next round" else "Waiting for a round"
-		dependencies.Wait(0.4)
-		return
-	end
-	if mover.Owner and mover.Owner ~= "farm" then
-		farm.Status = "Paused while another action runs"
-		dependencies.Wait(0.15)
-		return
-	end
-	if farm.AllFull() then
-		farm.OnBagFull()
-		dependencies.Wait(0.4)
-		return
-	end
-	local root = dependencies.CharacterParts()
-	if not root then
-		dependencies.Wait(0.3)
-		return
-	end
-	local origin = mover.Owner == "farm" and mover.Current() or root.CFrame
-	if mover.Owner ~= "farm" then
-		local spawn = dependencies.SpawnPoint()
-		if spawn and (root.Position - spawn.Position).Magnitude > 800 then
-			farm.Status = "Waiting to spawn on the map"
-			dependencies.Wait(0.3)
-			return
-		end
-		mover.Hold("farm", farm.Deep(root.Position))
-		origin = mover.Current()
-	end
-	local coin = farm.Pick(origin.Position + dependencies.NewVector(0, dependencies.ReadOption("HideDepth", 8), 0))
-	if not coin then
-		farm.Status = "Hidden | waiting for coins"
-		dependencies.Wait(0.3)
-		return
-	end
-	Farm._collect(dependencies, coin)
-end
-function Farm._collect(dependencies: FarmStepDependencies, coin: Coin)
-	local round, farm, mover = dependencies.Round, dependencies.Farm, dependencies.Mover
-	local readOption, clock = dependencies.ReadOption, dependencies.Clock
-	local function canContinue()
-		return dependencies.IsAlive() and farm.Enabled() and dependencies.IsCoin(coin) and round.InRound()
-	end
-	farm.Status = "Moving under a coin"
-	local hidden = farm.Hidden(coin.Position)
-	local speed = readOption("TravelSpeed", 30)
-	local current = mover.Current().Position
-	local travelY = dependencies.Minimum(current.Y, hidden.Position.Y)
-	if current.Y - travelY > 1 then
-		local down = dependencies.NewFrame(current.X, travelY, current.Z)
-		if not mover.Glide("farm", down, speed, canContinue) then return end
-	end
-	local startFlat = dependencies.NewVector(current.X, 0, current.Z)
-	local finishFlat = dependencies.NewVector(hidden.Position.X, 0, hidden.Position.Z)
-	if (startFlat - finishFlat).Magnitude > 1 then
-		local across = dependencies.NewFrame(hidden.Position.X, travelY, hidden.Position.Z)
-		if not mover.Glide("farm", across, speed, canContinue) then return end
-	end
-	if not mover.Glide("farm", hidden, speed, canContinue) then return end
-	farm.LastPos = coin.Position
-	local readyAt = dependencies.Maximum(clock() + dependencies.BaseDelay + dependencies.Jitter(), farm.LastCollect + readOption("CoinDelay", 1))
-	farm.Status = "Waiting under a coin"
-	while clock() < readyAt do
-		if not canContinue() then return end
-		if mover.Owner ~= "farm" then return end
-		dependencies.Wait(0.05)
-	end
-	local threat = farm.Threat()
-	if threat and (threat.Position - coin.Position).Magnitude < readOption("AvoidRadius", 20) then
-		farm.Avoid[coin] = clock() + 4
-		farm.Status = "Murderer close | skipping coin"
-		return
-	end
-	Farm._touchCoin(dependencies, coin)
-end
-function Farm._touchCoin(dependencies: FarmStepDependencies, coin: Coin)
-	local farm, mover = dependencies.Farm, dependencies.Mover
-	local heartbeat = dependencies.Heartbeat
-	local countBefore = farm.Count
-	farm.Status = "Collecting"
-	Farm._beginTouch(dependencies, coin, countBefore)
-	local started = dependencies.Clock()
-	local collected = false
-	while dependencies.Clock() - started < 1 and mover.Owner == "farm" do
-		heartbeat:Wait()
-		if farm.Count > countBefore then
-			collected = true
-			break
-		end
-		if not dependencies.IsCoin(coin) then break end
-	end
-	if mover.Owner == "farm" then mover.Target = farm.Hidden(coin.Position) end
-	farm.Last = coin
-	if collected then
-		farm.Done[coin] = true
-		farm.LastCollect = dependencies.Clock()
-		return
-	end
-	farm.Fails[coin] = (farm.Fails[coin] or 0) + 1
-end
-function Farm._beginTouch(dependencies: FarmStepDependencies, coin: Coin, countBefore: number)
-	local touch = dependencies.Touch
-	if not touch then
-		dependencies.Mover.Target = dependencies.Farm.TouchCF(coin)
-		return
-	end
-	local farm, character = dependencies.Farm, dependencies.Player.Character
-	for _, name in ipairs({ "Head", "HumanoidRootPart" }) do
-		local part = character and character:FindFirstChild(name)
-		if not part or farm.Count ~= countBefore or not dependencies.IsCoin(coin) then continue end
-		pcall(touch, part, coin, 0)
-		dependencies.Heartbeat:Wait()
-		pcall(touch, part, coin, 1)
-	end
-end
-function Movement.create(dependencies: MoverDependencies): Mover
-	local mover = {} :: Mover
-	local heldMover = mover :: HeldMover
-	local movementMover = mover :: MovementState
-	local currentMover = mover :: { Target: unknown }
-	local frame: FrameDependencies = { Player = dependencies.Player, Mover = heldMover, TypeOf = dependencies.TypeOf, ZeroVelocity = dependencies.ZeroVelocity }
-	local stop: StopDependencies = { Player = dependencies.Player, Mover = heldMover, ZeroVelocity = dependencies.ZeroVelocity }
-	local current: CurrentDependencies = { Mover = currentMover, CharacterParts = dependencies.CharacterParts, TypeOf = dependencies.TypeOf }
-	local hold: HoldDependencies = {
-		Player = dependencies.Player,
-		Mover = heldMover,
-		Heartbeat = dependencies.Heartbeat :: HoldSignal,
-		OnFrame = function() Movement.onFrame(frame) end,
-	}
-	local movement: MovementDependencies = {
-		Mover = movementMover,
-		CharacterParts = dependencies.CharacterParts,
-		Maximum = dependencies.Maximum,
-		Clock = dependencies.Clock,
-		IsAlive = dependencies.IsAlive,
-		Minimum = dependencies.Minimum,
-		Heartbeat = dependencies.Heartbeat :: Heartbeat,
-	}
-	function mover.Stop(destination) Movement.stop(stop, destination) end
-	function mover.Hold(owner, target) return Movement.hold(hold, owner, target) end
-	function mover.Current() return Movement.current(current) end
-	function mover.Release(owner, destination) Movement.release(mover, owner, destination) end
-	function mover.Glide(owner, goal, speed, canContinue)
-		return Movement.glide(movement, owner, goal, speed, canContinue)
-	end
-	return mover
-end
-function Application.createAutomation(dependencies: any): any
-	local function localParts() return Characters.localParts(dependencies.Player) end
-	local mover = Movement.create({
-		Player = dependencies.Player,
-		Heartbeat = dependencies.Heartbeat,
-		CharacterParts = localParts :: any,
-		Maximum = math.max,
-		Clock = dependencies.Clock,
-		IsAlive = dependencies.IsRunning,
-		Minimum = math.min,
-		TypeOf = dependencies.TypeOf,
-		ZeroVelocity = dependencies.Zero,
-	})
-	local locations = Farm.createLocations({
-		Round = dependencies.Round,
-		Workspace = dependencies.Workspace,
-		Player = dependencies.Player,
-		Parameters = dependencies.GroundParameters,
-		NewVector = dependencies.NewVector,
-		NewFrame = dependencies.NewFrame,
-	})
-	local farm = Farm.create({
-		Round = dependencies.Round,
-		Player = dependencies.Player,
-		Mover = mover,
-		QuestWants = dependencies.Quest.Wants,
-		CharacterParts = localParts :: any,
-		PlayerCharacterParts = Characters.parts :: any,
-		GroundAt = locations.GroundAt,
-		SpawnPoint = locations.SpawnPoint,
-		Fallback = locations.LobbySpawn,
-		NewVector = dependencies.NewVector,
-		NewFrameAt = dependencies.NewFrame,
-		NewFrame = dependencies.NewFrame,
-		ReadNumber = dependencies.ReadNumber,
-		ReadBoolean = dependencies.ReadOption,
-		ReadString = dependencies.ReadOption,
-		IsAlive = dependencies.IsRunning,
-		IsCoin = Farm.isCoin :: any,
-		Minimum = math.min,
-		Maximum = math.max,
-		Clock = dependencies.Clock,
-		BaseDelay = 0.35,
-		Jitter = dependencies.Ping,
-		Touch = dependencies.Touch,
-		Heartbeat = dependencies.Heartbeat,
-		Wait = dependencies.Wait,
-		Players = dependencies.Players,
-		Parameters = dependencies.ExposureParameters,
-		Workspace = dependencies.Workspace,
-		RayDirection = dependencies.NewVector(0, -7, 0),
-	})
-	return { Mover = mover, Farm = farm, Locations = locations }
-end
-function Movement.hold(dependencies: HoldDependencies, owner: string, target: unknown): boolean
-	local character = dependencies.Player.Character
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root then
-		return false
-	end
-	local mover = dependencies.Mover
-	if mover.Conn and mover.Char ~= character then
-		mover.Stop()
-	end
-	mover.Owner = owner
-	mover.Target = target
-	if not mover.Conn then
-		mover.Char = character
-		mover.Saved = {}
-		for _, part in ipairs((character :: HeldCharacter):GetDescendants()) do
-			if part:IsA("BasePart") then
-				(mover.Saved :: { [CollisionPart]: boolean })[part] = part.CanCollide
-			end
-		end
-		mover.Conn = dependencies.Heartbeat:Connect(dependencies.OnFrame)
-	end
-	dependencies.OnFrame()
-	return true
-end
-function Movement.onFrame(dependencies: FrameDependencies)
-	local mover = dependencies.Mover
-	local character = mover.Char
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not root or character ~= dependencies.Player.Character then
-		mover.Stop()
-		return
-	end
-	local target = mover.Target
-	if type(target) == "function" then
-		local ok, value = pcall(target :: () -> unknown)
-		target = if ok then value else nil
-	end
-	if dependencies.TypeOf(target) ~= "CFrame" then
-		return
-	end
-	for part in pairs(mover.Saved :: { [CollisionPart]: boolean }) do
-		if part.Parent then
-			part.CanCollide = false
-		end
-	end
-	root.CFrame = target
-	root.AssemblyLinearVelocity = dependencies.ZeroVelocity
-	root.AssemblyAngularVelocity = dependencies.ZeroVelocity
-end
-function Movement.stop(dependencies: StopDependencies, destination: unknown?)
-	local mover = dependencies.Mover
-	if mover.Conn then
-		(mover.Conn :: HoldConnection):Disconnect()
-		mover.Conn = nil
-	end
-	local character = mover.Char
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if root and destination and dependencies.Player.Character == character then
-		root.CFrame = destination
-		root.AssemblyLinearVelocity = dependencies.ZeroVelocity
-	end
-	if mover.Saved then
-		for part, canCollide in pairs(mover.Saved :: { [CollisionPart]: boolean }) do
-			if part.Parent then
-				part.CanCollide = canCollide
-			end
-		end
-	end
-	mover.Saved = nil
-	mover.Char = nil
-	mover.Owner = nil
-	mover.Target = nil
-end
-function Movement.release(mover: { Owner: string?, Stop: (unknown?) -> () }, owner: string, destination: unknown?)
-	if mover.Owner ~= owner then
-		return
-	end
-	mover.Stop(destination)
-end
-function Movement.current(dependencies: CurrentDependencies): MoveFrame?
-	local target = dependencies.Mover.Target
-	if type(target) == "function" then
-		local ok, value = pcall(target :: () -> unknown)
-		target = if ok then value else nil
-	end
-	if dependencies.TypeOf(target) == "CFrame" then
-		return target :: MoveFrame
-	end
-	local root = dependencies.CharacterParts()
-	return root and root.CFrame or nil
-end
-function Movement.glide(
-	dependencies: MovementDependencies,
-	owner: string,
-	goal: MoveFrame,
-	speed: number,
-	canContinue: (() -> boolean)?
-): boolean
-	local mover = dependencies.Mover
-	local start = mover.Owner == owner and mover.Current()
-	if not start then
-		local root = dependencies.CharacterParts()
-		if not root then return false end
-		start = root.CFrame
-	end
-	local startFrame = start :: MoveFrame
-	local distance = (goal.Position - startFrame.Position).Magnitude
-	local duration = distance / dependencies.Maximum(speed, 1)
-	if not mover.Hold(owner, startFrame) then
-		return false
-	end
-	local started = dependencies.Clock()
-	while true do
-		if not dependencies.IsAlive() then return false end
-		if mover.Owner ~= owner then return false end
-		if not mover.Conn then return false end
-		if canContinue and not canContinue() then return false end
-		local alpha = 1
-		if duration > 0 then
-			alpha = dependencies.Minimum((dependencies.Clock() - started) / duration, 1)
-		end
-		mover.Target = startFrame:Lerp(goal, alpha)
-		if alpha >= 1 then
-			return true
-		end
-		dependencies.Heartbeat:Wait()
-	end
-end
 local Players=game:GetService("Players")
 local RS=game:GetService("RunService")
 local Storage=game:GetService("ReplicatedStorage")
 local LP=Players.LocalPlayer
-local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,HideDepth=8,BagFullAction="Stay Hidden",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,AntiKick=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,AutoRejoin=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false}
+local state={AutoCoins=false,CoinDelay=1,BagFullAction="Wait",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false}
 local function read(k,d) if state[k]==nil then return d end return state[k] end
 local function toggleUI(tab,name,k)
     return Hub:Toggle(tab,name,state[k]==true,function(v) state[k]=v end)
@@ -2697,8 +2077,216 @@ local function running() return Hub:IsAlive() end
 local function parts(p) return Characters.parts(p) end
 local function localParts() return Characters.localParts(LP) end
 local function ping() return Network.ping(LP) end
-local automation=Application.createAutomation({Player=LP,Players=Players,Workspace=workspace,Round=round,Quest={Wants=function() return false end},Heartbeat=RS.Heartbeat,Clock=os.clock,IsRunning=running,ReadOption=read,ReadNumber=read,NewFrame=CFrame.new,NewVector=Vector3.new,Zero=Vector3.zero,TypeOf=typeof,GroundParameters=params(),ExposureParameters=params(),Touch=type(firetouchinterest)=="function" and firetouchinterest or nil,Ping=ping,Wait=task.wait})
-local farm,mover=automation.Farm,automation.Mover
+local Pathfinding=game:GetService("PathfindingService")
+local mover={Owner=nil,Token=0}
+local function stopWalking()
+    local root,humanoid=localParts()
+    if root and humanoid and humanoid.Health>0 then
+        pcall(function() humanoid:MoveTo(root.Position) end)
+    end
+end
+function mover.Stop()
+    local owned=mover.Owner~=nil
+    mover.Token=mover.Token+1
+    mover.Owner=nil
+    if mover.GlideConstraint then
+        pcall(function() mover.GlideConstraint:Destroy() end)
+        mover.GlideConstraint=nil
+    end
+    if mover.GlideAttachment then
+        pcall(function() mover.GlideAttachment:Destroy() end)
+        mover.GlideAttachment=nil
+    end
+    if owned then stopWalking() end
+end
+function mover.Walk(owner,goal,canContinue,tolerance)
+    if mover.Owner and mover.Owner~=owner and owner~="combat" then return false end
+    if typeof(goal)~="Vector3" then return false end
+    local root,humanoid=localParts()
+    local character=LP.Character
+    if not root or not humanoid or humanoid.Health<=0 then return false end
+    mover.Stop()
+    mover.Owner=owner
+    local token=mover.Token
+    if mover.Prepare then mover.Prepare() end
+    local function valid()
+        return running() and mover.Token==token and mover.Owner==owner and LP.Character==character and humanoid.Health>0 and root.Parent~=nil and canContinue()
+    end
+    local function close(pos,distance)
+        local d=root.Position-pos
+        return Vector3.new(d.X,0,d.Z).Magnitude<=distance and math.abs(d.Y)<=4.5
+    end
+    local function finish(result)
+        if mover.Token==token and mover.Owner==owner then mover.Stop() end
+        return result
+    end
+    if not valid() then return finish(false) end
+    if close(goal,tolerance or 1) then return finish(true) end
+    local path=Pathfinding:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
+    local ok=pcall(function() path:ComputeAsync(root.Position,goal) end)
+    if not ok or path.Status~=Enum.PathStatus.Success or not valid() then
+        pcall(function() path:Destroy() end)
+        return finish(false)
+    end
+    local waypoints=path:GetWaypoints()
+    pcall(function() path:Destroy() end)
+    if #waypoints==0 then return finish(false) end
+    local totalDeadline=os.clock()+20
+    for i,waypoint in ipairs(waypoints) do
+        if not valid() or os.clock()>=totalDeadline then return finish(false) end
+        local limit=i==#waypoints and (tolerance or 1) or 1.8
+        if not close(waypoint.Position,limit) then
+            if waypoint.Action==Enum.PathWaypointAction.Jump then humanoid.Jump=true end
+            humanoid:MoveTo(waypoint.Position)
+            local deadline=math.min(totalDeadline,os.clock()+math.clamp((root.Position-waypoint.Position).Magnitude/math.max(humanoid.WalkSpeed,1)+2,2,5))
+            while valid() and os.clock()<deadline and not close(waypoint.Position,limit) do task.wait(0.05) end
+            if not valid() or not close(waypoint.Position,limit) then return finish(false) end
+        end
+    end
+    if valid() and not close(goal,tolerance or 1) then
+        humanoid:MoveTo(goal)
+        local deadline=os.clock()+1.5
+        while valid() and os.clock()<deadline and not close(goal,tolerance or 1) do task.wait(0.05) end
+    end
+    return finish(valid() and close(goal,tolerance or 1))
+end
+function mover.GlideToCoin(goal,canContinue)
+    if mover.Owner=="combat" or typeof(goal)~="Vector3" then return false end
+    local root,humanoid=localParts()
+    local character=LP.Character
+    if not root or not humanoid or humanoid.Health<=0 or humanoid.WalkSpeed<=0 or humanoid.Sit or humanoid.PlatformStand then return false end
+    mover.Stop()
+    mover.Owner="farm"
+    local token=mover.Token
+    if mover.Prepare then mover.Prepare() end
+    local function valid()
+        return running() and mover.Token==token and mover.Owner=="farm" and LP.Character==character and root.Parent~=nil and humanoid.Health>0 and humanoid.WalkSpeed>0 and not humanoid.Sit and not humanoid.PlatformStand and canContinue()
+    end
+    local function finish(result)
+        if mover.Token==token and mover.Owner=="farm" then mover.Stop() end
+        return result
+    end
+    local function flatDistance(pos)
+        local d=pos-root.Position
+        return Vector2.new(d.X,d.Z).Magnitude,math.abs(d.Y)
+    end
+    local function close(pos,radius)
+        local horizontal,vertical=flatDistance(pos)
+        return horizontal<=radius and vertical<=4.5
+    end
+    if not valid() then return finish(false) end
+    if close(goal,0.65) then return finish(true) end
+    local path=Pathfinding:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=3})
+    local ok=pcall(function() path:ComputeAsync(root.Position,goal) end)
+    if not ok or path.Status~=Enum.PathStatus.Success or not valid() then
+        pcall(function() path:Destroy() end)
+        return finish(false)
+    end
+    local waypoints=path:GetWaypoints()
+    pcall(function() path:Destroy() end)
+    if #waypoints==0 then return finish(false) end
+    local attachment=Instance.new("Attachment")
+    mover.GlideAttachment=attachment
+    attachment.Name="AgonyCoinGlideAttachment"
+    attachment.Parent=root
+    local velocity=Instance.new("LinearVelocity")
+    mover.GlideConstraint=velocity
+    velocity.Name="AgonyCoinGlide"
+    velocity.Attachment0=attachment
+    velocity.RelativeTo=Enum.ActuatorRelativeTo.World
+    velocity.VelocityConstraintMode=Enum.VelocityConstraintMode.Plane
+    velocity.PrimaryTangentAxis=Vector3.new(1,0,0)
+    velocity.SecondaryTangentAxis=Vector3.new(0,0,1)
+    velocity.ForceLimitsEnabled=true
+    velocity.MaxForce=math.max(root.AssemblyMass,1)*100
+    velocity.PlaneVelocity=Vector2.zero
+    velocity.Parent=root
+    local speed=math.clamp(humanoid.WalkSpeed,1,16)
+    local totalDeadline=os.clock()+20
+    local function approach(pos,radius,jump)
+        if jump and valid() then humanoid.Jump=true end
+        local distance=flatDistance(pos)
+        local deadline=math.min(totalDeadline,os.clock()+math.clamp(distance/speed+2,2,5))
+        while valid() and os.clock()<deadline do
+            if close(pos,radius) then velocity.PlaneVelocity=Vector2.zero;return true end
+            local delta=pos-root.Position
+            local flat=Vector2.new(delta.X,delta.Z)
+            if flat.Magnitude>0.05 then
+                velocity.PlaneVelocity=flat.Unit*math.min(speed,math.max(1.5,flat.Magnitude*4))
+            else
+                velocity.PlaneVelocity=Vector2.zero
+            end
+            RS.Heartbeat:Wait()
+        end
+        if valid() then velocity.PlaneVelocity=Vector2.zero end
+        return false
+    end
+    for i,waypoint in ipairs(waypoints) do
+        if not valid() or os.clock()>=totalDeadline then return finish(false) end
+        local radius=i==#waypoints and 0.65 or 1.5
+        if not close(waypoint.Position,radius) and not approach(waypoint.Position,radius,waypoint.Action==Enum.PathWaypointAction.Jump) then return finish(false) end
+    end
+    if valid() and not close(goal,0.65) then approach(goal,0.65,false) end
+    return finish(valid() and close(goal,0.65))
+end
+local farm={Done=setmetatable({},{__mode="k"}),Fails={},Avoid=setmetatable({},{__mode="k"}),BagHandled=false,Count=0,LastCollect=0,Status="Off"}
+function farm.BagText() return Farm.describeBags(round.Bags) end
+function farm.Reset()
+    if mover.Owner=="farm" then mover.Stop() end
+    Farm.reset(farm)
+    farm.LastCollect=0
+end
+function farm.Surface()
+    if mover.Owner=="farm" then mover.Stop() end
+end
+local function dangerAt(pos)
+    if not state.AvoidMurderer or round.MyRole()=="Murderer" then return false end
+    local _,threat=parts(round.Murderer())
+    return threat and (threat.Position-pos).Magnitude<state.AvoidRadius or false
+end
+function farm.Step()
+    if not running() or not state.AutoCoins or not round.InRound() or mover.Owner=="combat" then return end
+    if Farm.areAllBagsFull(round.Bags) then
+        farm.Surface()
+        if not farm.BagHandled and state.BagFullAction=="Reset Character" then
+            local _,h=localParts()
+            if h and h.Health>0 then h.Health=0 end
+        end
+        farm.BagHandled=true
+        task.wait(0.4)
+        return
+    end
+    local root=localParts()
+    local map=round.Map()
+    local container=map and map:FindFirstChild("CoinContainer")
+    if not root or not container then task.wait(0.3);return end
+    local now=os.clock()
+    if now-farm.LastCollect<state.CoinDelay then task.wait(0.1);return end
+    local nearest,distance
+    for _,coin in ipairs(container:GetChildren()) do
+        if Farm.isCoin(coin) and not farm.Done[coin] and (farm.Avoid[coin] or 0)<=now and not Farm.isBagFull(Farm.bagOf(coin,round.Bags)) and not dangerAt(coin.Position) and (not state.SkipUpperCoins or coin.Position.Y-root.Position.Y<=6) then
+            local d=(coin.Position-root.Position).Magnitude
+            if not distance or d<distance then nearest,distance=coin,d end
+        end
+    end
+    if not nearest then task.wait(0.3);return end
+    local before=farm.Count
+    local function valid()
+        return running() and state.AutoCoins and round.InRound() and round.Map()==map and Farm.isCoin(nearest) and not dangerAt(nearest.Position)
+    end
+    farm.Status="Gliding to coin"
+    local reached=mover.GlideToCoin(nearest.Position,valid)
+    if reached and valid() then
+        local expires=os.clock()+0.8
+        while valid() and farm.Count==before and os.clock()<expires and mover.Owner~="combat" do task.wait(0.05) end
+    end
+    if farm.Count>before or not Farm.isCoin(nearest) then
+        farm.Done[nearest]=true
+        farm.LastCollect=os.clock()
+    else
+        farm.Avoid[nearest]=os.clock()+4
+    end
+end
 local connections={}
 local function connect(signal,fn)
     local c=signal:Connect(function(...) if running() then fn(...) end end)
@@ -2712,7 +2300,7 @@ local function restoreSpeed()
 end
 local function updateSpeed()
     local _,humanoid=localParts()
-    if not state.WalkEnabled or not humanoid or humanoid.Health<=0 then
+    if not state.WalkEnabled or mover.Owner~=nil or (state.AutoCoins and round.InRound()) or not humanoid or humanoid.Health<=0 then
         if speedHumanoid then restoreSpeed() end
         return
     end
@@ -2722,45 +2310,12 @@ local function updateSpeed()
     end
     if humanoid.WalkSpeed~=state.WalkSpeed then humanoid.WalkSpeed=state.WalkSpeed end
 end
-local kickGuard,guardCheck
-local function setKick(enabled)
-    if not enabled then
-        state.AntiKick=false
-        if kickGuard and kickGuard.check==guardCheck then kickGuard.check=nil end
-        return
-    end
-    if type(hookmetamethod)~="function" or type(getnamecallmethod)~="function" then error("Anti Kick is not supported by this executor") end
-    if not kickGuard then
-        local env=type(getgenv)=="function" and getgenv() or _G
-        local shared=rawget(env,"__AgonyMM2LocalKickGuard")
-        if type(shared)~="table" or shared.installed~=true then
-            shared={}
-            local original
-            local wrapper=function(target,...)
-                local checker=shared.check
-                if checker and target==LP and getnamecallmethod()=="Kick" and checker() then return end
-                return original(target,...)
-            end
-            original=hookmetamethod(game,"__namecall",type(newcclosure)=="function" and newcclosure(wrapper) or wrapper)
-            shared.installed=true
-            pcall(rawset,env,"__AgonyMM2LocalKickGuard",shared)
-        end
-        kickGuard=shared
-    end
-    state.AntiKick=true
-    guardCheck=function() return running() and state.AntiKick end
-    kickGuard.check=guardCheck
-end
 local noclipSaved={}
 local function restoreNoclip()
     for part,original in pairs(noclipSaved) do
         pcall(function()
             if part.Parent then
-                if mover.Saved and mover.Saved[part]~=nil then
-                    mover.Saved[part]=original
-                else
-                    part.CanCollide=original
-                end
+                part.CanCollide=original
             end
         end)
     end
@@ -2768,16 +2323,14 @@ local function restoreNoclip()
 end
 local function noclipStep()
     local char=LP.Character
-    if not state.Noclip or not char then
+    if not state.Noclip or mover.Owner~=nil or (state.AutoCoins and round.InRound()) or not char then
         if next(noclipSaved) then restoreNoclip() end
         return
     end
     for _,part in ipairs(char:GetDescendants()) do
         if part:IsA("BasePart") then
             if noclipSaved[part]==nil then
-                local original=part.CanCollide
-                if mover.Saved and mover.Saved[part]~=nil then original=mover.Saved[part] end
-                noclipSaved[part]=original
+                noclipSaved[part]=part.CanCollide
             end
             if part.CanCollide then part.CanCollide=false end
         end
@@ -2789,41 +2342,12 @@ local function noclipStep()
         end
     end
 end
-local rejoinPending=false
-local function canRejoin(message)
-    if type(message)~="string" or message=="" then return false end
-    local lower=string.lower(message)
-    for _,word in ipairs({"banned","ban reason","suspended","moderation","not authorized","not allowed","not permitted","restricted","account deleted","account disabled"}) do
-        if string.find(lower,word,1,true) then return false end
-    end
-    return lower:find("kicked",1,true)~=nil or lower:find("disconnect",1,true)~=nil or lower:find("error code: 267",1,true)~=nil
-end
-local function setupRejoin()
-    local gui=game:GetService("GuiService")
-    local teleport=game:GetService("TeleportService")
-    connect(gui.ErrorMessageChanged,function(message)
-        if not state.AutoRejoin or rejoinPending then return end
-        if type(message)~="string" or message=="" then
-            local ok,value=pcall(function() return gui:GetErrorMessage() end)
-            message=ok and value or ""
-        end
-        if not canRejoin(message) then return end
-        rejoinPending=true
-        task.delay(3,function()
-            if running() and state.AutoRejoin then
-                local ok,current=pcall(function() return gui:GetErrorMessage() end)
-                if not ok or (type(current)=="string" and current~="" and canRejoin(current)) then
-                    local joined,err=pcall(function() teleport:Teleport(game.PlaceId,LP) end)
-                    if not joined then warn("[AGONY REJOIN]",err) end
-                end
-            end
-            task.delay(20,function() rejoinPending=false end)
-        end)
-    end)
+mover.Prepare=function()
+    restoreSpeed()
+    restoreNoclip()
 end
 Hub:Section("Settings","PLAYER",false)
 toggleUI("Settings","Anti AFK","AntiAFK")
-Hub:Toggle("Settings","Anti Kick",false,setKick)
 Hub:Toggle("Settings","Walk Speed",false,function(v)
     state.WalkEnabled=v
     if not v then restoreSpeed() end
@@ -2833,9 +2357,6 @@ Hub:Toggle("Settings","Noclip",false,function(v)
     state.Noclip=v
     if not v then restoreNoclip() end
 end)
-toggleUI("Settings","Auto Rejoin","AutoRejoin")
-local rejoinOK,rejoinError=pcall(setupRejoin)
-if not rejoinOK then warn("[AGONY REJOIN]",rejoinError) end
 connect(RS.Stepped,function()
     if state.Noclip or next(noclipSaved) then pcall(noclipStep) end
 end)
@@ -2856,18 +2377,16 @@ connect(RS.Heartbeat,function(dt)
 end)
 local lastMap=nil
 local function resetRound()
-    farm.Surface()
+    mover.Stop()
     farm.Reset()
     table.clear(round.Bags)
     round.Gun=nil
 end
 Hub:Section("Main","AUTO FARM")
 local bagStatus=Hub:Label("Main","Coin Bag","Waiting")
-toggleUI("Main","Auto Farm","AutoCoins")
+Hub:Toggle("Main","Auto Farm",false,function(v) state.AutoCoins=v;if not v then farm.Surface() end end)
 sliderUI("Main","Seconds Per Coin","CoinDelay",1,5,0.1," s")
-sliderUI("Main","Travel Speed","TravelSpeed",15,60,1,"")
-sliderUI("Main","Hide Depth","HideDepth",6,15,1,"")
-dropUI("Main","When Bag Is Full","BagFullAction",{"Stay Hidden","Surface","Reset Character"})
+dropUI("Main","When Bag Is Full","BagFullAction",{"Wait","Reset Character"})
 Hub:Section("Main","FARM SAFETY")
 toggleUI("Main","Avoid Murderer","AvoidMurderer")
 sliderUI("Main","Avoid Radius","AvoidRadius",8,60,1,"")
@@ -3175,20 +2694,14 @@ local function bindSpoof()
         end)
     end
 end
-local function withMove(target,action)
-    local root=localParts()
-    if not root then return end
-    local oldOwner,oldTarget=mover.Owner,mover.Target
-    local oldFrame=root.CFrame
-    local character=LP.Character
-    mover.Hold("combat",target)
-    task.wait(0.2)
-    local ok,err=pcall(action)
-    if running() and LP.Character==character then
-        if oldOwner=="farm" and state.AutoCoins and round.InRound() then mover.Hold("farm",oldTarget)
-        else mover.Release("combat",oldFrame) end
-    elseif mover.Owner=="combat" then mover.Stop() end
-    if not ok then warn("[AGONY MM2]",err) end
+local function withMove(target,canContinue,action,tolerance)
+    if not canContinue() then return end
+    local goal=type(target)=="function" and target() or target
+    if not goal then return end
+    if mover.Walk("combat",goal,canContinue,tolerance or 2) and canContinue() then
+        local ok,err=pcall(action)
+        if not ok then warn("[AGONY MM2]",err) end
+    end
 end
 local function combatStep()
     bindSpoof()
@@ -3207,15 +2720,14 @@ local function combatStep()
         end
         local knife=nearest and equip("Weapon_Knife")
         if knife then
-            local events=knife:FindFirstChild("Events")
-            local stab=events and events:FindFirstChild("KnifeStabbed")
-            local touch=events and events:FindFirstChild("HandleTouched")
-            if stab and touch then
-                withMove(function() local _,r=parts(nearest);return r and r.CFrame*CFrame.new(0,0,2) end,function()
-                    local _,r=parts(nearest)
-                    if running() and state.AutoKill and r and round.IsAlive(nearest) then stab:FireServer();touch:FireServer(r) end
-                end)
+            local function valid()
+                return running() and state.AutoKill and round.InRound() and round.MyRole()=="Murderer" and round.IsAlive(nearest) and knife.Parent==LP.Character
             end
+            withMove(function() local _,r=parts(nearest);return r and r.Position end,valid,function()
+                local me=localParts()
+                local _,r=parts(nearest)
+                if me and r and (me.Position-r.Position).Magnitude<=5 then knife:Activate() end
+            end,2)
         end
     elseif state.AutoShoot and (role=="Sheriff" or role=="Hero") then
         if os.clock()-lastShot>=1.5 then
@@ -3227,15 +2739,17 @@ local function combatStep()
         local gun=round.GunDrop()
         if gun then
             local pos=Inventory.position(gun)
-            if pos then withMove(CFrame.new(pos),function()
+            local function valid()
+                return running() and state.AutoGun and round.InRound() and gun.Parent~=nil and round.MyRole()~="Murderer" and not round.Tool(LP,"Weapon_Gun")
+            end
+            if pos then withMove(pos,valid,function()
                 local t=os.clock()
-                while running() and state.AutoGun and gun.Parent and os.clock()-t<1.5 and not round.Tool(LP,"Weapon_Gun") do task.wait(0.1) end
-            end) end
+                while valid() and os.clock()-t<0.8 do task.wait(0.1) end
+            end,0.8) end
         end
     end
 end
 Hub:OnDestroy(function()
-    setKick(false)
     restoreSpeed()
     restoreNoclip()
     restoreAllHitboxes()
@@ -3295,7 +2809,7 @@ task.spawn(function()
         elseif mover.Owner=="combat" then task.wait(0.15)
         else
             local ok,err=pcall(farm.Step)
-            if not ok then farm.Status="Farm error";warn("[AGONY FARM]",err);task.wait(0.5) end
+            if not ok then farm.Surface();farm.Status="Farm error";warn("[AGONY FARM]",err);task.wait(0.5) end
             task.wait()
         end
     end
@@ -3304,7 +2818,7 @@ task.spawn(function()
     task.wait(3)
     while running() do
         local ok,err=pcall(combatStep)
-        if not ok then warn("[AGONY COMBAT]",err) end
+        if not ok then if mover.Owner=="combat" then mover.Stop() end;warn("[AGONY COMBAT]",err) end
         task.wait(0.3)
     end
 end)
