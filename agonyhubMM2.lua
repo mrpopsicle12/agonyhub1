@@ -458,12 +458,38 @@ local pinned=name=="Settings"
 local h=rowHeight
 local b=button(pinned and settingsDock or tabScroll,"",UDim2.new(1,-10,0,h),pinned and UDim2.fromOffset(5,7) or nil)
 b.LayoutOrder=i
-local symbols={Home="⌂",Settings="⚙",Main="▦",Farm="◆",Egg="◇",Boss="✦",Trade="⇄",Event="★",Island="⌖",Visual="◉",Combat="⚔",Addons="+"}
+local symbols={Home="⌂",Settings="⚙",Main="▦",Farm="◆",Egg="◇",Boss="✦",Trade="⇄",Event="★",Island="⌖",Visual=" ",Combat=" "}
 local index=label(b,symbols[name] or string.format("%02d",i),UDim2.new(0,34,1,0),UDim2.fromOffset(7,0),25)
 index.TextXAlignment=Enum.TextXAlignment.Center
 index.TextColor3=C.muted
 local iconSize=math.min(30,h-6)
-local tabIcon=addIcon(b,index,(options.TabIcons or {})[name],UDim2.fromOffset(iconSize,iconSize),UDim2.fromOffset(9+(30-iconSize)/2,(h-iconSize)/2),C.muted)
+local tabIcon,vectorParts
+if name=="Visual" or name=="Combat" then
+    index.Visible=false
+    local vector=ui("Frame",b,{Size=UDim2.fromOffset(iconSize,iconSize),Position=UDim2.fromOffset(9+(30-iconSize)/2,(h-iconSize)/2),BackgroundTransparency=1})
+    vectorParts={}
+    local function segment(x1,y1,x2,y2)
+        local dx,dy=x2-x1,y2-y1
+        local piece=rounded(ui("Frame",vector,{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale((x1+x2)/60,(y1+y2)/60),Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy)*iconSize/30+1,2.3*iconSize/30),Rotation=math.deg(math.atan2(dy,dx)),BackgroundColor3=C.muted,BorderSizePixel=0}),2)
+        table.insert(vectorParts,piece)
+    end
+    local function path(points)
+        for j=1,#points-1 do segment(points[j][1],points[j][2],points[j+1][1],points[j+1][2]) end
+    end
+    if name=="Visual" then
+        path({{2,15},{6,10},{10,7},{15,5},{20,7},{24,10},{28,15},{24,20},{20,23},{15,25},{10,23},{6,20},{2,15}})
+        local pupil=rounded(ui("Frame",vector,{AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),Size=UDim2.fromOffset(iconSize*0.29,iconSize*0.29),BackgroundColor3=C.muted,BorderSizePixel=0}),100)
+        table.insert(vectorParts,pupil)
+    else
+        path({{4,3},{9,4},{24,19},{20,23},{5,8},{4,3}})
+        path({{26,3},{21,4},{6,19},{10,23},{25,8},{26,3}})
+        segment(17,23,25,15);segment(5,15,13,23)
+        segment(22,21,27,26);segment(8,21,3,26)
+        segment(24,27,28,23);segment(2,23,6,27)
+    end
+else
+    tabIcon=addIcon(b,index,(options.TabIcons or {})[name],UDim2.fromOffset(iconSize,iconSize),UDim2.fromOffset(9+(30-iconSize)/2,(h-iconSize)/2),C.muted)
+end
 local text=label(b,name,UDim2.new(1,-65,1,0),UDim2.fromOffset(48,0),13)
 text.TextTruncate=Enum.TextTruncate.AtEnd
 local rail=rounded(ui("Frame",b,{Size=UDim2.new(0,3,1,-14),Position=UDim2.fromOffset(1,7),BackgroundColor3=C.red,BorderSizePixel=0,Visible=false}),2)
@@ -471,7 +497,7 @@ local arrow=label(b,">",UDim2.new(0,13,1,0),UDim2.new(1,-17,0,0),12)
 arrow.TextColor3=C.muted
 local outline=stroke(b,C.line,0.65)
 tabs[name]=b
-tabDecor[name]={rail=rail,index=index,arrow=arrow,outline=outline,text=text,icon=tabIcon}
+tabDecor[name]={rail=rail,index=index,arrow=arrow,outline=outline,text=text,icon=tabIcon,vector=vectorParts}
 on(b.MouseEnter,function() if not rail.Visible then animate(b,{BackgroundColor3=C.selected:Lerp(C.card,0.55)}) end end)
 on(b.MouseLeave,function() if not rail.Visible then animate(b,{BackgroundColor3=C.card}) end end)
 end
@@ -924,6 +950,7 @@ animate(tabs[n],{BackgroundColor3=active and C.selected or C.card})
 animate(decor.outline,{Color=active and C.red or C.line,Transparency=active and 0.12 or 0.65})
 decor.index.TextColor3=active and C.red or C.muted
 if decor.icon then decor.icon.ImageColor3=active and C.red or C.muted end
+if decor.vector then for _,piece in ipairs(decor.vector) do piece.BackgroundColor3=active and C.red or C.muted end end
 decor.arrow.TextColor3=active and C.red or C.muted
 end
 heading.Text = name
@@ -1768,8 +1795,8 @@ local Hub = AgonyUI.Create({
     TikTokURL = "https://www.tiktok.com/@mrpopscle12?is_from_webapp=1&sender_device=pc",
     Id = "AgonyMM2UI",
     ConfigNamespace = "AgonyMM2",
-    Tabs = {"Home", "Main", "Visual", "Combat", "Addons", "Settings"},
-    Descriptions = {Main="Coin Farm", Visual="Player and Gun ESP", Combat="Role Automation", Addons="Local Extensions", Settings="Preferences"},
+    Tabs = {"Home", "Main", "Visual", "Combat", "Settings"},
+    Descriptions = {Main="Coin Farm", Visual="Player and Gun ESP", Combat="Role Automation", Settings="Preferences"},
     OpenOnLoad = true,
     LoadingTime = 3,
     Logo = "",
@@ -2638,7 +2665,7 @@ local Players=game:GetService("Players")
 local RS=game:GetService("RunService")
 local Storage=game:GetService("ReplicatedStorage")
 local LP=Players.LocalPlayer
-local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,HideDepth=8,BagFullAction="Stay Hidden",AvoidMurderer=true,AvoidRadius=20,SkipUpperCoins=true,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=true,PredictJump=true,PredictLag=false,WallCheck=true,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false}
+local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,HideDepth=8,BagFullAction="Stay Hidden",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,AntiKick=false,WalkEnabled=false,WalkSpeed=60}
 local function read(k,d) if state[k]==nil then return d end return state[k] end
 local function toggleUI(tab,name,k)
     return Hub:Toggle(tab,name,state[k]==true,function(v) state[k]=v end)
@@ -2678,6 +2705,83 @@ local function connect(signal,fn)
     table.insert(connections,c)
     return c
 end
+local speedHumanoid,speedOriginal
+local function restoreSpeed()
+    if speedHumanoid and speedOriginal~=nil then pcall(function() speedHumanoid.WalkSpeed=speedOriginal end) end
+    speedHumanoid,speedOriginal=nil,nil
+end
+local function updateSpeed()
+    local _,humanoid=localParts()
+    if not state.WalkEnabled or not humanoid or humanoid.Health<=0 then
+        if speedHumanoid then restoreSpeed() end
+        return
+    end
+    if speedHumanoid~=humanoid then
+        restoreSpeed()
+        speedHumanoid,speedOriginal=humanoid,humanoid.WalkSpeed
+    end
+    if humanoid.WalkSpeed~=state.WalkSpeed then humanoid.WalkSpeed=state.WalkSpeed end
+end
+local kickGuard,guardCheck
+local function setKick(enabled)
+    if not enabled then
+        state.AntiKick=false
+        if kickGuard and kickGuard.check==guardCheck then kickGuard.check=nil end
+        return
+    end
+    if type(hookmetamethod)~="function" or type(getnamecallmethod)~="function" then error("Anti Kick is not supported by this executor") end
+    if not kickGuard then
+        local env=type(getgenv)=="function" and getgenv() or _G
+        local shared=rawget(env,"__AgonyMM2LocalKickGuard")
+        if type(shared)~="table" or shared.installed~=true then
+            shared={}
+            local original
+            local wrapper=function(target,...)
+                local checker=shared.check
+                if checker and target==LP and getnamecallmethod()=="Kick" and checker() then return end
+                return original(target,...)
+            end
+            original=hookmetamethod(game,"__namecall",type(newcclosure)=="function" and newcclosure(wrapper) or wrapper)
+            shared.installed=true
+            pcall(rawset,env,"__AgonyMM2LocalKickGuard",shared)
+        end
+        kickGuard=shared
+    end
+    state.AntiKick=true
+    guardCheck=function() return running() and state.AntiKick end
+    kickGuard.check=guardCheck
+end
+local oldSettings={}
+for _,child in ipairs(Hub.Pages.Settings:GetChildren()) do oldSettings[child]=true end
+Hub:Section("Settings","PLAYER",false)
+toggleUI("Settings","Anti AFK","AntiAFK")
+Hub:Toggle("Settings","Anti Kick",false,setKick)
+Hub:Toggle("Settings","Walk Speed",false,function(v)
+    state.WalkEnabled=v
+    if not v then restoreSpeed() end
+end)
+sliderUI("Settings","Speed Value","WalkSpeed",16,120,1,"")
+local playerRows={}
+for _,child in ipairs(Hub.Pages.Settings:GetChildren()) do
+    if child:IsA("GuiObject") and not oldSettings[child] then table.insert(playerRows,child) end
+end
+table.sort(playerRows,function(a,b) return a.LayoutOrder<b.LayoutOrder end)
+for i,row in ipairs(playerRows) do row.LayoutOrder=i-100 end
+connect(LP.Idled,function()
+    if not state.AntiAFK then return end
+    pcall(function()
+        local virtual=game:GetService("VirtualUser")
+        virtual:CaptureController()
+        virtual:ClickButton2(Vector2.new())
+    end)
+end)
+local speedElapsed=0
+connect(RS.Heartbeat,function(dt)
+    speedElapsed+=dt
+    if speedElapsed<0.15 then return end
+    speedElapsed=0
+    if state.WalkEnabled or speedHumanoid then pcall(updateSpeed) end
+end)
 local lastMap=nil
 local function resetRound()
     farm.Surface()
@@ -2686,7 +2790,6 @@ local function resetRound()
     round.Gun=nil
 end
 Hub:Section("Main","AUTO FARM")
-local farmStatus=Hub:Label("Main","Status","Off")
 local bagStatus=Hub:Label("Main","Coin Bag","Waiting")
 toggleUI("Main","Auto Farm","AutoCoins")
 sliderUI("Main","Seconds Per Coin","CoinDelay",1,5,0.1," s")
@@ -2792,7 +2895,6 @@ Hub:Section("Combat","ROLE AUTOMATION")
 toggleUI("Combat","Auto Kill As Murderer","AutoKill")
 toggleUI("Combat","Auto Shoot As Sheriff","AutoShoot")
 toggleUI("Combat","Auto Get Gun Drop","AutoGun")
-local combatStatus=Hub:Label("Combat","Status","Off")
 Hub:Section("Combat","SILENT AIM")
 toggleUI("Combat","Silent Aim","Silent")
 toggleUI("Combat","Pierce Bullet","Pierce")
@@ -2924,12 +3026,11 @@ local function withMove(target,action)
 end
 local function combatStep()
     bindSpoof()
-    if not round.InRound() then combatStatus.Text="Waiting round";return end
+    if not round.InRound() then return end
     local role=round.MyRole()
     local root=localParts()
     if not root then return end
     if state.AutoKill and role=="Murderer" then
-        combatStatus.Text="Auto killing"
         local nearest,distance
         for _,p in ipairs(Players:GetPlayers()) do
             local _,r=parts(p)
@@ -2951,7 +3052,6 @@ local function combatStep()
             end
         end
     elseif state.AutoShoot and (role=="Sheriff" or role=="Hero") then
-        combatStatus.Text="Auto shooting"
         if os.clock()-lastShot>=1.5 then
             local gun=equip("Weapon_Gun")
             local point=findAim()
@@ -2960,74 +3060,17 @@ local function combatStep()
     elseif state.AutoGun and role~="Murderer" and not round.Tool(LP,"Weapon_Gun") then
         local gun=round.GunDrop()
         if gun then
-            combatStatus.Text="Getting gun"
             local pos=Inventory.position(gun)
             if pos then withMove(CFrame.new(pos),function()
                 local t=os.clock()
                 while running() and state.AutoGun and gun.Parent and os.clock()-t<1.5 and not round.Tool(LP,"Weapon_Gun") do task.wait(0.1) end
             end) end
-        else combatStatus.Text="No gun drop" end
-    else combatStatus.Text=state.Silent and "Silent aim on" or "Off" end
+        end
+    end
 end
-Hub:Section("Addons","LOCAL ADDONS")
-local addonStatus=Hub:Label("Addons","Status","No addon loaded")
-local addonList=Hub:Label("Addons","Available","Scan folder")
-Hub:Label("Addons","Folder","AgonyMM2/addons")
-local addonName=""
-Hub:Textbox("Addons","Addon Filename","example.lua","",function(v) addonName=v end)
-local loaded={}
-local addonFolder="AgonyMM2/addons"
-local function prepareFolder()
-    if type(makefolder)~="function" then return false end
-    pcall(makefolder,"AgonyMM2");pcall(makefolder,addonFolder)
-    return true
-end
-local addonAPI={}
-function addonAPI.AddSection(name)
-    name=tostring(name)
-    Hub:Section("Addons",name)
-    local section={}
-    local function named(n) return name.." / "..tostring(n) end
-    section.AddToggle=function(_,n,cb) return Hub:Toggle("Addons",named(n),false,cb) end
-    section.AddSlider=function(_,n,min,max,default,cb) return Hub:Slider("Addons",named(n),min or 0,max or 100,default or 0,cb) end
-    section.AddDropdown=function(_,n,values,default,cb) return Hub:Dropdown("Addons",named(n),values,default,cb) end
-    section.AddTextbox=function(_,n,default,cb) return Hub:Textbox("Addons",named(n),"",default,cb) end
-    section.AddButton=function(_,n,cb) return Hub:Button("Addons",named(n),"RUN",cb) end
-    section.AddLabel=function(_,n) return Hub:Label("Addons",named(n),"") end
-    return section
-end
-addonAPI.GetPing=function() return ping()*1000 end
-addonAPI.GetPingSec=ping
-addonAPI.GetLocalPlayer=function() return LP end
-addonAPI.GetPlayers=function() return Players:GetPlayers() end
-addonAPI.GetMurderer=round.Murderer
-addonAPI.GetSheriff=round.Sheriff
-addonAPI.GetRole=round.Role
-addonAPI.GetAlivePlayers=function() local t={} for _,p in ipairs(Players:GetPlayers()) do if round.IsAlive(p) then table.insert(t,p) end end return t end
-Hub:Button("Addons","List Local Addons","SCAN",function()
-    if not prepareFolder() or type(listfiles)~="function" then addonStatus.Text="File API unavailable";return end
-    local ok,files=pcall(listfiles,addonFolder)
-    if not ok then addonStatus.Text="Scan failed";return end
-    local names={}
-    for _,p in ipairs(files) do if p:lower():match("%.lua[u]?$") then table.insert(names,p:match("[^/\\\\]+$") or p) end end
-    addonStatus.Text=#names.." addon(s)"
-    addonList.Text=table.concat(names,", ")
-end)
-Hub:Button("Addons","Load Trusted Addon","LOAD",function()
-    if not prepareFolder() or type(readfile)~="function" or type(loadstring)~="function" or type(setfenv)~="function" then addonStatus.Text="File API unavailable";return end
-    local name=addonName:match("^%s*(.-)%s*$")
-    if not name:match("^[%w _%-]+%.lua[u]?$") then addonStatus.Text="Invalid filename";return end
-    if loaded[name] then addonStatus.Text="Already loaded";return end
-    local ok,source=pcall(readfile,addonFolder.."/"..name)
-    if not ok then addonStatus.Text="File not found";return end
-    local chunk,err=loadstring(source)
-    if not chunk then addonStatus.Text="Compile failed";warn(err);return end
-    local env={meow_shared_plugins=addonAPI,agony_addons=addonAPI,game=game,workspace=workspace,task=task,wait=task.wait,Instance=Instance,Enum=Enum,CFrame=CFrame,Vector3=Vector3,Vector2=Vector2,Color3=Color3,UDim2=UDim2,math=math,table=table,string=string,pairs=pairs,ipairs=ipairs,next=next,type=type,typeof=typeof,tostring=tostring,tonumber=tonumber,pcall=pcall,error=error,assert=assert,print=print,warn=warn,select=select,unpack=table.unpack}
-    setfenv(chunk,env)
-    local success,result=pcall(chunk,addonAPI)
-    if success then loaded[name]=result or true;addonStatus.Text="Loaded: "..name else addonStatus.Text="Load failed";warn(result) end
-end)
 Hub:OnDestroy(function()
+    setKick(false)
+    restoreSpeed()
     pcall(farm.Surface)
     pcall(mover.Stop)
     unhook()
@@ -3037,9 +3080,8 @@ Hub:OnDestroy(function()
     if gunHighlight then gunHighlight:Destroy() end
     if gunBillboard then gunBillboard:Destroy() end
     restoreXray()
-    for _,v in pairs(loaded) do if type(v)=="table" and type(v.Destroy)=="function" then pcall(v.Destroy,v) end end
 end)
-connect(LP.CharacterAdded,function() pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
+connect(LP.CharacterAdded,function() restoreSpeed();pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
 task.spawn(function()
     task.wait(3)
     if not running() then return end
@@ -3070,7 +3112,6 @@ task.spawn(function()
         end
         local ok,err=pcall(visualStep)
         if not ok then warn("[AGONY VISUAL]",err) end
-        farmStatus.Text=farm.Status
         bagStatus.Text=farm.BagText()
         task.wait(0.3)
     end
@@ -3094,7 +3135,7 @@ task.spawn(function()
     task.wait(3)
     while running() do
         local ok,err=pcall(combatStep)
-        if not ok then combatStatus.Text="Combat error";warn("[AGONY COMBAT]",err) end
+        if not ok then warn("[AGONY COMBAT]",err) end
         task.wait(0.3)
     end
 end)
