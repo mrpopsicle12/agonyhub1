@@ -233,6 +233,7 @@ Color = C.blue,
 Thickness = 1.4
 })
 loading.Visible = true
+local loadingStarted=os.clock()
 local loadingScale = ui("UIScale", loading, {
 Scale = 1
 })
@@ -1200,6 +1201,14 @@ function Hub:Section(tab, name, prefix)
     t.TextColor3=C.red
     return t
 end
+local sliderLocks=setmetatable({}, {__mode="k"})
+local function sliderGesture(dx,dy,scrollDelta)
+    local x,y=math.abs(dx),math.abs(dy)
+    if math.abs(scrollDelta)>5 then return "scroll" end
+    if x>=12 and x>=y*1.5 then return "drag" end
+    if y>=10 and x<y*1.5 then return "scroll" end
+    return nil
+end
 function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
     assert(type(minValue)=="number" and type(maxValue)=="number" and maxValue>minValue,"Invalid slider range")
     step=tonumber(step) or 1
@@ -1212,7 +1221,7 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
     local valueLabel=label(row,"",UDim2.fromOffset(81,26),UDim2.new(1,-96,0,9),14)
     valueLabel.TextColor3=C.red
     valueLabel.TextXAlignment=Enum.TextXAlignment.Right
-    local hit=ui("TextButton",row,{Size=UDim2.new(1,-30,0,40),Position=UDim2.fromOffset(15,36),BackgroundTransparency=1,Text="",AutoButtonColor=false,Active=true})
+    local hit=ui("Frame",row,{Size=UDim2.new(1,-30,0,40),Position=UDim2.fromOffset(15,36),BackgroundTransparency=1,Active=false})
     local track=rounded(ui("Frame",hit,{Size=UDim2.new(1,-20,0,6),Position=UDim2.new(0,10,0.5,-3),BackgroundColor3=C.deep,BorderSizePixel=0,Active=false}),3)
     surfaces[track]=nil
     track.BackgroundTransparency=0
@@ -1234,32 +1243,59 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
         if changed and not silent then call(callback,n) end
         return current
     end
-    local dragInput,left,width,wasScrolling
+    local dragInput,left,width,wasScrolling,startX,startY,startCanvas,startValue
+    local dragging=false
     local page=pageFor(tab)
     local function release()
         if not dragInput then return end
+        if sliderLocks[page]==dragInput then
+            sliderLocks[page]=nil
+            if dragging then page.ScrollingEnabled=wasScrolling end
+        end
         dragInput=nil
-        page.ScrollingEnabled=wasScrolling
+        dragging=false
+    end
+    local function beginDrag()
+        if sliderLocks[page] and sliderLocks[page]~=dragInput then release();return false end
+        sliderLocks[page]=dragInput
+        wasScrolling=page.ScrollingEnabled
+        dragging=true
+        page.ScrollingEnabled=false
+        return true
     end
     local function updateAt(x)
-        if width and width>0 then set(minValue+math.clamp((x-left)/width,0,1)*(maxValue-minValue)) end
+        if width and width>0 then
+            set(minValue+math.clamp((x-left)/width,0,1)*(maxValue-minValue))
+        end
     end
     on(hit.InputBegan,function(input)
         local kind=input.UserInputType
-        if dragInput or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
+        if dragInput or sliderLocks[page] or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
         left,width=track.AbsolutePosition.X,track.AbsoluteSize.X
         if width<=0 then return end
         dragInput=input
-        wasScrolling=page.ScrollingEnabled
-        page.ScrollingEnabled=false
-        updateAt(input.Position.X)
+        startX,startY=input.Position.X,input.Position.Y
+        startCanvas=page.CanvasPosition.Y
+        startValue=current
+        if kind==Enum.UserInputType.MouseButton1 and beginDrag() then
+            updateAt(startX)
+        end
     end)
     on(UIS.InputChanged,function(input)
         if not dragInput then return end
         if dragInput.UserInputType==Enum.UserInputType.Touch then
             if input~=dragInput then return end
-        elseif input.UserInputType~=Enum.UserInputType.MouseMovement then return end
-        updateAt(input.Position.X)
+            if input.UserInputState==Enum.UserInputState.Cancel or input.UserInputState==Enum.UserInputState.End then release();return end
+            local dx,dy=input.Position.X-startX,input.Position.Y-startY
+            if not dragging then
+                local gesture=sliderGesture(dx,dy,page.CanvasPosition.Y-startCanvas)
+                if gesture=="scroll" then release();return end
+                if gesture~="drag" or not beginDrag() then return end
+            end
+            set(startValue+dx/width*(maxValue-minValue))
+        elseif input.UserInputType==Enum.UserInputType.MouseMovement and dragging then
+            updateAt(input.Position.X)
+        end
     end)
     on(UIS.InputEnded,function(input)
         if dragInput and (input==dragInput or (dragInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseButton1)) then release() end
@@ -1688,8 +1724,8 @@ end
 Hub.Home = Hub.Dashboard
 Hub.Pages = pages
 Hub.Theme = C
-local duration = math.max(0, tonumber(options.LoadingTime) or 10)
-local started = os.clock()
+local duration = math.max(0, tonumber(options.LoadingTime) or 3)
+local started = loadingStarted
 local function finish()
     if not alive or screen.Parent ~= pg then return end
     loading:Destroy()
@@ -1725,7 +1761,7 @@ local Hub = AgonyUI.Create({
     Tabs = {"Home", "Main", "Farm", "Egg", "Event", "Island", "Boss", "Trade", "Settings"},
     Descriptions = {Main = "Main features", Farm = "Game features", Settings = "Preferences"},
     OpenOnLoad = true,
-    LoadingTime = 10,
+    LoadingTime = 3,
     Logo = "",
     LogoURL = "https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",
     UseCustomCommunityIcons = false,
