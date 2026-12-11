@@ -409,7 +409,7 @@ navCaption.TextColor3 = C.muted
 local tabs, tabDecor = {}, {}
 local names={}
 local seen={}
-for _,name in ipairs(options.Tabs or {"Home","Main","Settings"}) do
+for _,name in ipairs(options.Tabs or {"Home","Settings"}) do
     assert(type(name)=="string" and not seen[name],"Tab names must be unique strings")
     seen[name]=true
     if name~="Settings" then table.insert(names,name) end
@@ -417,28 +417,22 @@ end
 table.insert(names,"Settings")
 local desc = options.Descriptions or {}
 do
-local navTop,navBottom=92,66
+local navTop,navBottom=92,12
 local visibleHeight=BASE_H-navTop-navBottom
-local regularCount=#names-1
-local rowHeight=math.clamp(math.floor((visibleHeight-8-math.max(0,regularCount-1)*2)/math.max(regularCount,1)),32,42)
+local rowHeight=42
+local canvasHeight=#names*rowHeight+math.max(0,#names-1)*2+8
 local tabScroll=ui("ScrollingFrame",side,{
 Name="AgonyTabScroll",Active=true,ScrollingEnabled=true,
 Size=UDim2.new(1,-16,1,-navTop-navBottom),Position=UDim2.fromOffset(8,navTop),
-BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,
+BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=canvasHeight>visibleHeight and 3 or 0,
 ScrollBarImageColor3=C.red,ScrollingDirection=Enum.ScrollingDirection.Y,
-CanvasSize=UDim2.fromOffset(0,math.max(0,regularCount*rowHeight+math.max(0,regularCount-1)*2+8))
+CanvasSize=UDim2.fromOffset(0,canvasHeight)
 })
-tabScroll.ScrollBarThickness=regularCount*rowHeight+math.max(0,regularCount-1)*2+8>visibleHeight and 3 or 0
 ui("UIPadding",tabScroll,{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,4)})
 ui("UIListLayout",tabScroll,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2),HorizontalAlignment=Enum.HorizontalAlignment.Center})
-local settingsDock=ui("Frame",side,{
-Name="SettingsDock",Size=UDim2.new(1,-16,0,52),Position=UDim2.new(0,8,1,-60),BackgroundTransparency=1
-})
-ui("Frame",settingsDock,{Size=UDim2.new(1,-10,0,1),Position=UDim2.fromOffset(5,0),BackgroundColor3=C.line,BorderSizePixel=0})
 for i,name in ipairs(names) do
-local pinned=name=="Settings"
-local h=pinned and 42 or rowHeight
-local b=button(pinned and settingsDock or tabScroll,"",UDim2.new(1,-10,0,h),pinned and UDim2.fromOffset(5,7) or nil)
+local h=rowHeight
+local b=button(tabScroll,"",UDim2.new(1,-10,0,h))
 b.LayoutOrder=i
 local symbols={Home="⌂",Settings="⚙",Main="▦",Farm="◆",Egg="◇",Boss="✦",Trade="⇄",Event="★",Island="⌖"}
 local index=label(b,symbols[name] or string.format("%02d",i),UDim2.new(0,34,1,0),UDim2.fromOffset(7,0),25)
@@ -1226,7 +1220,7 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
     surfaces[track]=nil
     track.BackgroundTransparency=0
     local fill=rounded(ui("Frame",track,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.red,BorderSizePixel=0,Active=false}),3)
-    local knob=rounded(ui("Frame",track,{Size=UDim2.fromOffset(20,20),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0,0.5),BackgroundColor3=C.white,BorderSizePixel=0,Active=false}),10)
+    local knob=rounded(ui("Frame",hit,{Size=UDim2.fromOffset(20,20),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0,10,0.5,0),BackgroundColor3=C.white,BorderSizePixel=0,Active=false,ZIndex=3}),10)
     stroke(knob,C.red,0,2)
     local current
     local function set(value,silent)
@@ -1236,14 +1230,14 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
         if n~=maxValue then n=math.clamp(minValue+math.floor((n-minValue)/step+0.5)*step,minValue,maxValue) end
         local delta=(n-minValue)/(maxValue-minValue)
         fill.Size=UDim2.fromScale(delta,1)
-        knob.Position=UDim2.fromScale(delta,0.5)
+        knob.Position=UDim2.new(delta,10-20*delta,0.5,0)
         valueLabel.Text=string.format("%g",n)..suffix
         local changed=current~=n
         current=n
         if changed and not silent then call(callback,n) end
         return current
     end
-    local dragInput,left,width,wasScrolling,startX,startY,startCanvas,startValue
+    local dragInput,width,wasScrolling,startX,startY,startCanvas,startValue
     local dragging=false
     local page=pageFor(tab)
     local function release()
@@ -1263,23 +1257,20 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
         page.ScrollingEnabled=false
         return true
     end
-    local function updateAt(x)
-        if width and width>0 then
-            set(minValue+math.clamp((x-left)/width,0,1)*(maxValue-minValue))
-        end
-    end
-    on(hit.InputBegan,function(input)
+    on(knob.InputBegan,function(input)
         local kind=input.UserInputType
         if dragInput or sliderLocks[page] or (kind~=Enum.UserInputType.MouseButton1 and kind~=Enum.UserInputType.Touch) then return end
-        left,width=track.AbsolutePosition.X,track.AbsoluteSize.X
+        local center=knob.AbsolutePosition+knob.AbsoluteSize/2
+        local radius=math.min(knob.AbsoluteSize.X,knob.AbsoluteSize.Y)/2
+        local x,y=input.Position.X-center.X,input.Position.Y-center.Y
+        if x*x+y*y>radius*radius then return end
+        width=track.AbsoluteSize.X
         if width<=0 then return end
         dragInput=input
         startX,startY=input.Position.X,input.Position.Y
         startCanvas=page.CanvasPosition.Y
         startValue=current
-        if kind==Enum.UserInputType.MouseButton1 and beginDrag() then
-            updateAt(startX)
-        end
+        if kind==Enum.UserInputType.MouseButton1 then beginDrag() end
     end)
     on(UIS.InputChanged,function(input)
         if not dragInput then return end
@@ -1294,7 +1285,7 @@ function Hub:Slider(tab,name,minValue,maxValue,default,callback,step,suffix)
             end
             set(startValue+dx/width*(maxValue-minValue))
         elseif input.UserInputType==Enum.UserInputType.MouseMovement and dragging then
-            updateAt(input.Position.X)
+            set(startValue+(input.Position.X-startX)/width*(maxValue-minValue))
         end
     end)
     on(UIS.InputEnded,function(input)
@@ -1403,15 +1394,11 @@ if persistent then
     end
 end
 local selectedFile=store.last
-local autoSet,filenameBox,fileButton,configStatus
+local autoSet,filenameBox,fileButton
 local updatingAuto=false
 local toast,toastRevision
 toastRevision=0
 local function report(message,bad)
-    if configStatus then
-        configStatus.Text=message
-        configStatus.TextColor3=bad and C.amber or C.muted
-    end
     if toast and window.Visible then
         toastRevision=toastRevision+1
         local rev=toastRevision
@@ -1561,9 +1548,8 @@ Hub:Button("Settings","Load Selected File","LOAD",function()
     local ok,message=Hub:LoadConfig(selectedFile)
     report(message,not ok)
 end)
-hint("Copy your current config, or paste a saved config below. Press Done or tap outside to apply.")
+hint("Copy your current config, or paste a shared config below and press APPLY.")
 local configText
-local copiedText
 Hub:Button("Settings","Copy Config","COPY",function()
     local raw=Hub:ExportConfig()
     if not raw then report("Could not export config",true);return end
@@ -1571,7 +1557,6 @@ Hub:Button("Settings","Copy Config","COPY",function()
         local ok,result=pcall(setclipboard,raw)
         if ok and result~=false then report("Config copied",false);return end
     end
-    copiedText=raw
     configText.Text=raw
     configText:CaptureFocus()
     configText.CursorPosition=#raw+1
@@ -1583,7 +1568,7 @@ local pasteRow=rounded(ui("Frame",configPage,{
 }),8)
 stroke(pasteRow,C.line,0.32)
 configText=rounded(ui("TextBox",pasteRow,{
-    Size=UDim2.new(1,-20,1,-16),Position=UDim2.fromOffset(10,8),
+    Size=UDim2.new(1,-124,1,-16),Position=UDim2.fromOffset(10,8),
     BackgroundColor3=C.deep,BorderSizePixel=0,TextColor3=C.white,
     PlaceholderColor3=C.muted,Font=Enum.Font.GothamMedium,TextSize=13,
     Text="",PlaceholderText="Paste here",ClearTextOnFocus=false,MultiLine=false,
@@ -1594,20 +1579,17 @@ stroke(configText,C.red,0.55)
 on(configText:GetPropertyChangedSignal("Text"),function()
     configText.TextXAlignment=configText.Text=="" and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
 end)
-on(configText.FocusLost,function()
+local applyConfigButton=button(pasteRow,"APPLY",UDim2.fromOffset(94,40),UDim2.new(1,-104,0,8))
+applyConfigButton.BackgroundColor3=C.selected
+stroke(applyConfigButton,C.red,0.45)
+on(applyConfigButton.Activated,function()
     local raw=configText.Text
-    if copiedText and raw==copiedText then
-        copiedText=nil
-        configText.Text=""
-        return
-    end
-    copiedText=nil
-    if not raw:match("%S") then return end
+    if not raw:match("%S") then report("Paste a config first",true);return end
+    configText:ReleaseFocus()
     local ok,message=Hub:ImportConfig(raw)
     if ok then configText.Text="" end
     report(message,not ok)
 end)
-configStatus=hint(persistent and "Config storage ready" or "Device storage unavailable; session saves and copy/paste only.")
 toast=rounded(ui("TextLabel",window,{
     Size=UDim2.fromOffset(390,36),AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-18,1,-12),
     BackgroundColor3=C.deep,BorderSizePixel=0,TextColor3=C.green,TextSize=12,
@@ -1724,7 +1706,7 @@ end
 Hub.Home = Hub.Dashboard
 Hub.Pages = pages
 Hub.Theme = C
-local duration = math.max(0, tonumber(options.LoadingTime) or 3)
+local duration = math.clamp(tonumber(options.LoadingTime) or 0.5,0,0.5)
 local started = loadingStarted
 local function finish()
     if not alive or screen.Parent ~= pg then return end
@@ -1758,10 +1740,10 @@ local Hub = AgonyUI.Create({
     UITransparency = 0,
     DiscordURL = "https://discord.gg/PNrfkj73eT",
     TikTokURL = "https://www.tiktok.com/@mrpopscle12?is_from_webapp=1&sender_device=pc",
-    Tabs = {"Home", "Main", "Farm", "Egg", "Event", "Island", "Boss", "Trade", "Settings"},
-    Descriptions = {Main = "Main features", Farm = "Game features", Settings = "Preferences"},
+    Tabs = {"Home", "Settings"},
+    Descriptions = {Settings = "Preferences"},
     OpenOnLoad = true,
-    LoadingTime = 3,
+    LoadingTime = 0.5,
     Logo = "",
     LogoURL = "https://raw.githubusercontent.com/mrpopsicle12/AgonyHubAssets/main/agony.png",
     UseCustomCommunityIcons = false,
