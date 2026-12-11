@@ -2005,10 +2005,10 @@ function Round.sheriff(players: { GetPlayers: (unknown) -> { unknown } }, round:
 end
 function Round.gunDrop(round: { Gun: { Parent: unknown }?, Map: () -> { FindFirstChild: (unknown, string) -> unknown }? }, workspace: { FindFirstChild: (unknown, string) -> unknown }): unknown
 	local gun = round.Gun
-	if gun and gun.Parent then return gun end
+	if gun and gun.Parent and gun:IsDescendantOf(workspace) then return gun end
 	round.Gun = nil
 	local map = round.Map()
-	local found = (map and map:FindFirstChild("GunDrop")) or workspace:FindFirstChild("GunDrop")
+	local found = (map and map:FindFirstChild("GunDrop", true)) or workspace:FindFirstChild("GunDrop")
 	if found then round.Gun = found :: { Parent: unknown } end
 	return found
 end
@@ -2403,6 +2403,15 @@ function mover.TweenToCoin(goal,canContinue)
 end
 local farm={Done=setmetatable({},{__mode="k"}),Fails={},Avoid=setmetatable({},{__mode="k"}),BagHandled=false,Count=0,LastCollect=0,Status="Off"}
 function farm.BagText() return Farm.describeBags(round.Bags) end
+function farm.GunTarget()
+    if not state.AutoGun or not round.InRound() or round.MyRole()=="Murderer" or round.Tool(LP,"Weapon_Gun") then return nil end
+    local gun=round.GunDrop()
+    if gun and gun:IsDescendantOf(workspace) and Inventory.position(gun) then return gun end
+    return nil
+end
+function farm.AllowAutoShoot()
+    return not state.AutoCoins or Farm.areAllBagsFull(round.Bags)
+end
 function farm.Reset()
     if mover.Owner=="farm" then mover.Stop() end
     Farm.reset(farm)
@@ -2418,9 +2427,14 @@ local function dangerAt(pos)
 end
 function farm.Step()
     if not running() or not state.AutoCoins or not round.InRound() or mover.Owner=="combat" then return end
+    if farm.GunTarget() then
+        farm.Surface()
+        task.wait(0.15)
+        return
+    end
     if Farm.areAllBagsFull(round.Bags) then
         farm.Surface()
-        if not farm.BagHandled and state.BagFullAction=="Reset Character" then
+        if not farm.BagHandled and state.BagFullAction=="Reset Character" and not (state.AutoGun and round.MyRole()~="Murderer") then
             local _,h=localParts()
             if h and h.Health>0 then h.Health=0 end
         end
@@ -2444,7 +2458,7 @@ function farm.Step()
     if not nearest then task.wait(0.3);return end
     local before=farm.Count
     local function valid()
-        return running() and state.AutoCoins and round.InRound() and round.Map()==map and Farm.isCoin(nearest) and not dangerAt(nearest.Position)
+        return running() and state.AutoCoins and round.InRound() and round.Map()==map and Farm.isCoin(nearest) and not Farm.areAllBagsFull(round.Bags) and not farm.GunTarget() and not dangerAt(nearest.Position)
     end
     farm.Status="Tweening to coin"
     local reached=mover.TweenToCoin(nearest.Position,valid)
@@ -2455,7 +2469,7 @@ function farm.Step()
     if farm.Count>before or not Farm.isCoin(nearest) then
         farm.Done[nearest]=true
         farm.LastCollect=os.clock()
-    else
+    elseif mover.Owner~="combat" and not farm.GunTarget() then
         farm.Avoid[nearest]=os.clock()+4
     end
 end
@@ -2558,7 +2572,7 @@ Hub:Section("Main","AUTO FARM")
 local bagStatus=Hub:Label("Main","Coin Bag","Waiting")
 Hub:Toggle("Main","Auto Farm",false,function(v) state.AutoCoins=v;if not v then farm.Surface() end end)
 sliderUI("Main","Seconds Per Coin","CoinDelay",1,5,0.1," s")
-sliderUI("Main","Travel Speed","TravelSpeed",15,60,1,"")
+sliderUI("Main","Travel Speed","TravelSpeed",15,100,1,"")
 dropUI("Main","When Bag Is Full","BagFullAction",{"Wait","Reset Character"})
 Hub:Section("Main","FARM SAFETY")
 toggleUI("Main","Avoid Murderer","AvoidMurderer")
@@ -2582,8 +2596,8 @@ local function restoreInvisible()
 end
 local function hideInvisiblePart(obj)
     local property,value
-    if obj:IsA("BasePart") then property,value="LocalTransparencyModifier",1
-    elseif obj:IsA("Decal") or obj:IsA("Texture") then property,value="Transparency",1
+    if obj:IsA("BasePart") then property,value="LocalTransparencyModifier",0.65
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then property,value="Transparency",math.max(obj.Transparency,0.65)
     elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then property,value="Enabled",false end
     if not property then return end
     pcall(function()
@@ -2967,23 +2981,26 @@ local function combatStep()
                 if me and r and (me.Position-r.Position).Magnitude<=5 then knife:Activate() end
             end,2)
         end
-    elseif state.AutoShoot and (role=="Sheriff" or role=="Hero") then
-        if os.clock()-lastShot>=1.5 then
+    else
+        local drop=farm.GunTarget()
+        if drop then
+            local function valid()
+                return running() and farm.GunTarget()==drop
+            end
+            withMove(function() return Inventory.position(drop) end,valid,function()
+                local t=os.clock()
+                while valid() and os.clock()-t<1.25 do task.wait(0.1) end
+            end,0.8)
+            return
+        end
+        if state.AutoShoot and (role=="Sheriff" or role=="Hero" or (role~="Murderer" and round.Tool(LP,"Weapon_Gun"))) and farm.AllowAutoShoot() and os.clock()-lastShot>=1.5 then
+            if state.AutoCoins then farm.Surface() end
             local gun=equip("Weapon_Gun")
             local point=findAim()
-            if gun and point then lastShot=os.clock();shoot(point,gun) end
-        end
-    elseif state.AutoGun and role~="Murderer" and not round.Tool(LP,"Weapon_Gun") then
-        local gun=round.GunDrop()
-        if gun then
-            local pos=Inventory.position(gun)
-            local function valid()
-                return running() and state.AutoGun and round.InRound() and gun.Parent~=nil and round.MyRole()~="Murderer" and not round.Tool(LP,"Weapon_Gun")
+            if gun and point and state.AutoShoot and round.InRound() and farm.AllowAutoShoot() then
+                lastShot=os.clock()
+                shoot(point,gun)
             end
-            if pos then withMove(pos,valid,function()
-                local t=os.clock()
-                while valid() and os.clock()-t<0.8 do task.wait(0.1) end
-            end,0.8) end
         end
     end
 end
