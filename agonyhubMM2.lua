@@ -2112,7 +2112,7 @@ local Players=game:GetService("Players")
 local RS=game:GetService("RunService")
 local Storage=game:GetService("ReplicatedStorage")
 local LP=Players.LocalPlayer
-local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,BagFullAction="Wait",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false,Invisible=false,InvisibleButton=false}
+local state={AutoCoins=false,CoinDelay=1,TravelSpeed=60,BagFullAction="Wait",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false,Invisible=false,InvisibleButton=false}
 local function read(k,d) if state[k]==nil then return d end return state[k] end
 local function toggleUI(tab,name,k)
     return Hub:Toggle(tab,name,state[k]==true,function(v) state[k]=v end)
@@ -2144,6 +2144,96 @@ local function running() return Hub:IsAlive() end
 local function parts(p) return Characters.parts(p) end
 local function localParts() return Characters.localParts(LP) end
 local function ping() return Network.ping(LP) end
+local function chooseGameDevice()
+    local pg=LP:FindFirstChildOfClass("PlayerGui")
+    if not pg then return false end
+    local function normalized(v) return tostring(v or ""):lower():gsub("[^%w]","") end
+    local function visible(object)
+        if not object or not object.Parent then return false end
+        local current=object
+        while current and current~=pg do
+            if current:IsA("GuiObject") and not current.Visible then return false end
+            if current:IsA("ScreenGui") and not current.Enabled then return false end
+            current=current.Parent
+        end
+        return current==pg
+    end
+    local title
+    for _,obj in ipairs(pg:GetDescendants()) do
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton")) and visible(obj) and normalized(obj.Text)=="chooseyourdevice" then title=obj;break end
+    end
+    if not title then return false end
+    local mode=Hub:GetDeviceType()
+    local names=mode=="Phone" and {phone=true,mobilephone=true} or mode=="Tablet" and {tablet=true,ipad=true} or {pc=true,computer=true,desktop=true}
+    local function exact(obj)
+        if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+            if names[normalized(obj.Text)] then return true end
+        end
+        if obj:IsA("GuiButton") then
+            local name=normalized(obj.Name)
+            return names[name] or names[name:gsub("button$","")] or names[name:gsub("device$","")]
+        end
+        return false
+    end
+    local candidate,button
+    local scope=title.Parent
+    while scope and scope~=pg do
+        for _,obj in ipairs(scope:GetDescendants()) do
+            if obj:IsA("GuiObject") and visible(obj) and exact(obj) and obj.AbsoluteSize.X>0 and obj.AbsoluteSize.Y>0 then
+                candidate=obj
+                local parent=obj
+                while parent and parent~=scope do
+                    if parent:IsA("GuiButton") then button=parent;break end
+                    parent=parent.Parent
+                end
+                if button then break end
+            end
+        end
+        if candidate then break end
+        scope=scope.Parent
+    end
+    if not candidate then return false end
+    local function press(signal)
+        if type(getconnections)=="function" then
+            local ok,connections=pcall(getconnections,signal)
+            if ok and type(connections)=="table" then
+                local fired=false
+                for _,connection in ipairs(connections) do
+                    if type(connection.Fire)=="function" and pcall(function() connection:Fire() end) then fired=true end
+                end
+                if fired then return true end
+            end
+        end
+        if type(firesignal)=="function" then return pcall(firesignal,signal) end
+        return false
+    end
+    if button and visible(button) then
+        press(button.Activated)
+        task.wait(0.2)
+        if not running() or not visible(title) then return true end
+        press(button.MouseButton1Click)
+        task.wait(0.2)
+        if not running() or not visible(title) then return true end
+    end
+    if not running() or not visible(title) or not visible(candidate) then return true end
+    local clickTarget=button or candidate
+    local center=clickTarget.AbsolutePosition+clickTarget.AbsoluteSize/2
+    pcall(function()
+        local input=game:GetService("VirtualInputManager")
+        input:SendMouseButtonEvent(center.X,center.Y,0,true,game,0)
+        task.wait(0.06)
+        input:SendMouseButtonEvent(center.X,center.Y,0,false,game,0)
+    end)
+    return true
+end
+task.spawn(function()
+    local attempts=0
+    local untilTime=os.clock()+55
+    while running() and os.clock()<untilTime and attempts<3 do
+        local ok,found=pcall(chooseGameDevice)
+        if ok and found then attempts=attempts+1;task.wait(1.5) else task.wait(0.6) end
+    end
+end)
 local Pathfinding=game:GetService("PathfindingService")
 local FarmTween=game:GetService("TweenService")
 local mover={Owner=nil,Token=0}
@@ -2162,6 +2252,24 @@ function mover.Stop()
         mover.ActiveTween=nil
         pcall(function() tween:Cancel();tween:Destroy() end)
     end
+    if mover.FarmConn then mover.FarmConn:Disconnect();mover.FarmConn=nil end
+    local farmRoot=mover.FarmRoot
+    if farmRoot and farmRoot.Parent and LP.Character==mover.FarmCharacter and round.InRound() then
+        pcall(function()
+            local p=farmRoot.Position
+            local ray=mover.FarmRay
+            local hit=ray and workspace:Raycast(p+Vector3.new(0,5,0),Vector3.new(0,-15,0),ray)
+            if hit and hit.Normal.Y>=0.5 then
+                farmRoot.CFrame=CFrame.new(p.X,hit.Position.Y+(mover.FarmClearance or 3),p.Z)*farmRoot.CFrame.Rotation
+            end
+        end)
+    end
+    if mover.FarmSaved then
+        for part,canCollide in pairs(mover.FarmSaved) do
+            pcall(function() if part.Parent then part.CanCollide=canCollide end end)
+        end
+    end
+    mover.FarmRoot,mover.FarmCharacter,mover.FarmSaved,mover.FarmHold,mover.FarmRay,mover.FarmClearance=nil,nil,nil,nil,nil,nil
     if owned then stopWalking() end
 end
 function mover.Walk(owner,goal,canContinue,tolerance)
@@ -2220,18 +2328,36 @@ function mover.TweenToCoin(goal,canContinue)
     local root,humanoid=localParts()
     local character=LP.Character
     if not root or not humanoid or humanoid.Health<=0 or root.Anchored or humanoid.Sit or humanoid.PlatformStand then return false end
-    mover.Stop()
-    mover.Owner="farm"
+    if mover.Owner~="farm" or mover.FarmRoot~=root then
+        mover.Stop()
+        mover.Owner="farm"
+        if mover.Prepare then mover.Prepare() end
+        mover.FarmRoot=root
+        mover.FarmCharacter=character
+        mover.FarmSaved={}
+        mover.FarmHold=root.CFrame
+        mover.FarmConn=RS.Heartbeat:Connect(function()
+            if not running() or not state.AutoCoins or not round.InRound() or LP.Character~=character or not root.Parent or humanoid.Health<=0 then
+                mover.Stop()
+                return
+            end
+            for _,part in ipairs(character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    if mover.FarmSaved[part]==nil then mover.FarmSaved[part]=part.CanCollide end
+                    if part.CanCollide then part.CanCollide=false end
+                end
+            end
+            if mover.FarmHold and not mover.ActiveTween then root.CFrame=mover.FarmHold end
+            root.AssemblyLinearVelocity=Vector3.zero
+            root.AssemblyAngularVelocity=Vector3.zero
+        end)
+    end
     local token=mover.Token
-    if mover.Prepare then mover.Prepare() end
-    local function valid()
-        return running() and mover.Token==token and mover.Owner=="farm" and LP.Character==character and root.Parent~=nil and humanoid.Health>0 and not root.Anchored and not humanoid.Sit and not humanoid.PlatformStand and canContinue()
+    local function active()
+        return running() and state.AutoCoins and mover.Token==token and mover.Owner=="farm" and LP.Character==character and root.Parent~=nil and humanoid.Health>0 and not root.Anchored and round.InRound()
     end
-    local function finish(result)
-        if mover.Token==token and mover.Owner=="farm" then mover.Stop() end
-        return result
-    end
-    if not valid() then return finish(false) end
+    local function valid() return active() and canContinue() end
+    if not valid() then return false end
     local ignore={}
     for _,player in ipairs(Players:GetPlayers()) do if player.Character then table.insert(ignore,player.Character) end end
     local map=round.Map()
@@ -2240,79 +2366,40 @@ function mover.TweenToCoin(goal,canContinue)
     local ray=params()
     ray.FilterDescendantsInstances=ignore
     pcall(function() ray.RespectCanCollide=true end)
+    mover.FarmRay=ray
     local clearance=root.Size.Y/2+math.max(humanoid.HipHeight,0)
     if humanoid.RigType==Enum.HumanoidRigType.R6 then
         local leg=character:FindFirstChild("Left Leg") or character:FindFirstChild("Right Leg")
         clearance=clearance+(leg and leg.Size.Y or 2)
     end
-    clearance=math.max(2,clearance)
-    local function groundAt(point)
-        local hit=workspace:Raycast(point+Vector3.new(0,1,0),Vector3.new(0,-25,0),ray)
-        if hit and hit.Normal.Y>=0.5 then return hit.Position.Y end
+    mover.FarmClearance=math.max(2,clearance)
+    local floor=workspace:Raycast(goal+Vector3.new(0,0.5,0),Vector3.new(0,-10,0),ray)
+    if not floor or floor.Normal.Y<0.5 then return false end
+    local head=character:FindFirstChild("Head")
+    local headOffset=head and (head.Position.Y-root.Position.Y) or 1.5
+    local halfHead=head and head.Size.Y/2 or 0.5
+    local headCenter=math.max(floor.Position.Y+halfHead,math.min(goal.Y,floor.Position.Y+halfHead+0.35))
+    local y=headCenter-headOffset
+    local target=Vector3.new(goal.X,y,goal.Z)
+    local targetFrame=CFrame.new(target)*root.CFrame.Rotation
+    local distance=(target-root.Position).Magnitude
+    if distance<=0.25 then mover.FarmHold=targetFrame;return true end
+    local duration=math.max(0.05,distance/math.max(state.TravelSpeed,1))
+    mover.FarmHold=nil
+    local tween=FarmTween:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=targetFrame})
+    mover.ActiveTween=tween
+    local completed=false
+    local connection=tween.Completed:Connect(function(status) completed=status==Enum.PlaybackState.Completed end)
+    tween:Play()
+    local deadline=os.clock()+duration+0.6
+    while valid() and not completed and os.clock()<deadline do RS.Heartbeat:Wait() end
+    connection:Disconnect()
+    if mover.ActiveTween==tween then
+        mover.ActiveTween=nil
+        pcall(function() tween:Cancel();tween:Destroy() end)
     end
-    local function aboveFloor(point,offset)
-        local floor=groundAt(point)
-        if not floor then return nil end
-        return Vector3.new(point.X,math.max(point.Y+offset,floor+clearance),point.Z)
-    end
-    local target=aboveFloor(goal,-2.8)
-    if not target then return finish(false) end
-    local function routeClear(from,to)
-        local delta=to-from
-        if delta.Magnitude<0.05 then return true end
-        local direction=delta
-        if workspace:Raycast(from,direction,ray) then return false end
-        local steps=math.max(1,math.ceil(delta.Magnitude/3))
-        for i=1,steps do
-            local point=from:Lerp(to,i/steps)
-            local floor=groundAt(point)
-            if not floor or point.Y<floor+clearance-0.5 then return false end
-        end
-        return true
-    end
-    local route={}
-    if routeClear(root.Position,target) then
-        route[1]=target
-    else
-        local path=Pathfinding:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=false,WaypointSpacing=4})
-        local computed=pcall(function() path:ComputeAsync(root.Position,target) end)
-        if not computed or path.Status~=Enum.PathStatus.Success or not valid() then
-            pcall(function() path:Destroy() end)
-            return finish(false)
-        end
-        local waypoints=path:GetWaypoints()
-        pcall(function() path:Destroy() end)
-        for _,waypoint in ipairs(waypoints) do
-            local point=aboveFloor(waypoint.Position,0)
-            if not point then return finish(false) end
-            table.insert(route,point)
-        end
-        table.insert(route,target)
-    end
-    local rotation=root.CFrame.Rotation
-    local deadline=os.clock()+25
-    for _,point in ipairs(route) do
-        if not valid() or os.clock()>=deadline then return finish(false) end
-        local distance=(point-root.Position).Magnitude
-        if distance>0.25 then
-            if not routeClear(root.Position,point) then return finish(false) end
-            local duration=math.max(0.05,distance/math.max(state.TravelSpeed,1))
-            local completed=false
-            local tween=FarmTween:Create(root,TweenInfo.new(duration,Enum.EasingStyle.Linear),{CFrame=CFrame.new(point)*rotation})
-            mover.ActiveTween=tween
-            local event=tween.Completed:Connect(function(status) completed=status==Enum.PlaybackState.Completed end)
-            tween:Play()
-            local stopAt=math.min(deadline,os.clock()+duration+0.6)
-            while valid() and not completed and os.clock()<stopAt do RS.Heartbeat:Wait() end
-            event:Disconnect()
-            if mover.ActiveTween==tween then
-                mover.ActiveTween=nil
-                pcall(function() tween:Cancel();tween:Destroy() end)
-            end
-            if not valid() or not completed or (root.Position-point).Magnitude>3 then return finish(false) end
-        end
-    end
-    return finish(valid() and (root.Position-target).Magnitude<=3)
+    if active() then mover.FarmHold=completed and targetFrame or root.CFrame else if mover.Owner=="farm" and mover.Token==token then mover.Stop() end end
+    return completed and active() and (root.Position-target).Magnitude<=3
 end
 local farm={Done=setmetatable({},{__mode="k"}),Fails={},Avoid=setmetatable({},{__mode="k"}),BagHandled=false,Count=0,LastCollect=0,Status="Off"}
 function farm.BagText() return Farm.describeBags(round.Bags) end
@@ -2477,22 +2564,6 @@ Hub:Section("Main","FARM SAFETY")
 toggleUI("Main","Avoid Murderer","AvoidMurderer")
 sliderUI("Main","Avoid Radius","AvoidRadius",8,60,1,"")
 toggleUI("Main","Skip Upper Floor Coins","SkipUpperCoins")
-local fill,outline={},{}
-for _,name in ipairs({"Highlight","Outline"}) do
-    Hub:Section("Visual",string.upper(name))
-    local group=name=="Highlight" and fill or outline
-    for _,role in ipairs({"Everyone","Innocent","Sheriff","Murderer","Hero"}) do
-        group[role]=false
-        Hub:Toggle("Visual",name.." "..role,false,function(v) group[role]=v end)
-    end
-end
-Hub:Section("Visual","X-RAY")
-toggleUI("Visual","X-Ray","Xray")
-sliderUI("Visual","X-Ray Transparency","XrayTransparency",0,100,5,"%")
-Hub:Section("Visual","GUN DROP")
-toggleUI("Visual","Gun Drop Name","GunName")
-toggleUI("Visual","Gun Drop Highlight","GunFill")
-toggleUI("Visual","Gun Drop Outline","GunOutline")
 Hub:Section("Visual","INVISIBLE")
 local invisibleCharacter,invisibleAdded,invisibleRemoving
 local invisibleSaved={}
@@ -2558,6 +2629,22 @@ local invisibleBindName="AgonyMM2Invisible"
 RS:BindToRenderStep(invisibleBindName,Enum.RenderPriority.Camera.Value+2,function()
     if running() and (state.Invisible or invisibleCharacter) then pcall(invisibleStep) end
 end)
+local fill,outline={},{}
+for _,name in ipairs({"Highlight","Outline"}) do
+    Hub:Section("Visual",string.upper(name))
+    local group=name=="Highlight" and fill or outline
+    for _,role in ipairs({"Everyone","Innocent","Sheriff","Murderer","Hero"}) do
+        group[role]=false
+        Hub:Toggle("Visual",name.." "..role,false,function(v) group[role]=v end)
+    end
+end
+Hub:Section("Visual","X-RAY")
+toggleUI("Visual","X-Ray","Xray")
+sliderUI("Visual","X-Ray Transparency","XrayTransparency",0,100,5,"%")
+Hub:Section("Visual","GUN DROP")
+toggleUI("Visual","Gun Drop Name","GunName")
+toggleUI("Visual","Gun Drop Highlight","GunFill")
+toggleUI("Visual","Gun Drop Outline","GunOutline")
 local colors={Innocent=Color3.fromRGB(60,255,100),Sheriff=Color3.fromRGB(60,120,255),Murderer=Color3.fromRGB(255,60,60),Hero=Color3.fromRGB(255,240,60)}
 local highlights={}
 local gunHighlight,gunBillboard
