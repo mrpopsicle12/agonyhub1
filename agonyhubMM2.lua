@@ -2665,7 +2665,7 @@ local Players=game:GetService("Players")
 local RS=game:GetService("RunService")
 local Storage=game:GetService("ReplicatedStorage")
 local LP=Players.LocalPlayer
-local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,HideDepth=8,BagFullAction="Stay Hidden",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,AntiKick=false,WalkEnabled=false,WalkSpeed=60}
+local state={AutoCoins=false,CoinDelay=1,TravelSpeed=30,HideDepth=8,BagFullAction="Stay Hidden",AvoidMurderer=false,AvoidRadius=20,SkipUpperCoins=false,AutoKill=false,AutoShoot=false,AutoGun=false,Silent=false,Pierce=false,AimMethod="Hook Method",PredictionMode="Dynamic",Horizontal=100,Vertical=100,ManualPing=120,UsePing=false,PredictJump=false,PredictLag=false,WallCheck=false,PredictionInterval=50,SimulationDivider=1,PingRate=50,Xray=false,XrayTransparency=90,GunName=false,GunFill=false,GunOutline=false,AntiAFK=false,AntiKick=false,WalkEnabled=false,WalkSpeed=60,Noclip=false,AutoRejoin=false,Hitbox=false,HitboxSize=8,HitboxTransparency=100,AimlockMurderer=false,AimlockSheriff=false,AimlockWallCheck=false}
 local function read(k,d) if state[k]==nil then return d end return state[k] end
 local function toggleUI(tab,name,k)
     return Hub:Toggle(tab,name,state[k]==true,function(v) state[k]=v end)
@@ -2751,8 +2751,76 @@ local function setKick(enabled)
     guardCheck=function() return running() and state.AntiKick end
     kickGuard.check=guardCheck
 end
-local oldSettings={}
-for _,child in ipairs(Hub.Pages.Settings:GetChildren()) do oldSettings[child]=true end
+local noclipSaved={}
+local function restoreNoclip()
+    for part,original in pairs(noclipSaved) do
+        pcall(function()
+            if part.Parent then
+                if mover.Saved and mover.Saved[part]~=nil then
+                    mover.Saved[part]=original
+                else
+                    part.CanCollide=original
+                end
+            end
+        end)
+    end
+    table.clear(noclipSaved)
+end
+local function noclipStep()
+    local char=LP.Character
+    if not state.Noclip or not char then
+        if next(noclipSaved) then restoreNoclip() end
+        return
+    end
+    for _,part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if noclipSaved[part]==nil then
+                local original=part.CanCollide
+                if mover.Saved and mover.Saved[part]~=nil then original=mover.Saved[part] end
+                noclipSaved[part]=original
+            end
+            if part.CanCollide then part.CanCollide=false end
+        end
+    end
+    for part,original in pairs(noclipSaved) do
+        if not part:IsDescendantOf(char) then
+            if part.Parent then part.CanCollide=original end
+            noclipSaved[part]=nil
+        end
+    end
+end
+local rejoinPending=false
+local function canRejoin(message)
+    if type(message)~="string" or message=="" then return false end
+    local lower=string.lower(message)
+    for _,word in ipairs({"banned","ban reason","suspended","moderation","not authorized","not allowed","not permitted","restricted","account deleted","account disabled"}) do
+        if string.find(lower,word,1,true) then return false end
+    end
+    return lower:find("kicked",1,true)~=nil or lower:find("disconnect",1,true)~=nil or lower:find("error code: 267",1,true)~=nil
+end
+local function setupRejoin()
+    local gui=game:GetService("GuiService")
+    local teleport=game:GetService("TeleportService")
+    connect(gui.ErrorMessageChanged,function(message)
+        if not state.AutoRejoin or rejoinPending then return end
+        if type(message)~="string" or message=="" then
+            local ok,value=pcall(function() return gui:GetErrorMessage() end)
+            message=ok and value or ""
+        end
+        if not canRejoin(message) then return end
+        rejoinPending=true
+        task.delay(3,function()
+            if running() and state.AutoRejoin then
+                local ok,current=pcall(function() return gui:GetErrorMessage() end)
+                if not ok or (type(current)=="string" and current~="" and canRejoin(current)) then
+                    local joined,err=pcall(function() teleport:Teleport(game.PlaceId,LP) end)
+                    if not joined then warn("[AGONY REJOIN]",err) end
+                end
+            end
+            task.delay(20,function() rejoinPending=false end)
+        end)
+    end)
+end
 Hub:Section("Settings","PLAYER",false)
 toggleUI("Settings","Anti AFK","AntiAFK")
 Hub:Toggle("Settings","Anti Kick",false,setKick)
@@ -2761,12 +2829,16 @@ Hub:Toggle("Settings","Walk Speed",false,function(v)
     if not v then restoreSpeed() end
 end)
 sliderUI("Settings","Speed Value","WalkSpeed",16,120,1,"")
-local playerRows={}
-for _,child in ipairs(Hub.Pages.Settings:GetChildren()) do
-    if child:IsA("GuiObject") and not oldSettings[child] then table.insert(playerRows,child) end
-end
-table.sort(playerRows,function(a,b) return a.LayoutOrder<b.LayoutOrder end)
-for i,row in ipairs(playerRows) do row.LayoutOrder=i-100 end
+Hub:Toggle("Settings","Noclip",false,function(v)
+    state.Noclip=v
+    if not v then restoreNoclip() end
+end)
+toggleUI("Settings","Auto Rejoin","AutoRejoin")
+local rejoinOK,rejoinError=pcall(setupRejoin)
+if not rejoinOK then warn("[AGONY REJOIN]",rejoinError) end
+connect(RS.Stepped,function()
+    if state.Noclip or next(noclipSaved) then pcall(noclipStep) end
+end)
 connect(LP.Idled,function()
     if not state.AntiAFK then return end
     pcall(function()
@@ -2899,6 +2971,100 @@ Hub:Section("Combat","SILENT AIM")
 toggleUI("Combat","Silent Aim","Silent")
 toggleUI("Combat","Pierce Bullet","Pierce")
 dropUI("Combat","Aim Method","AimMethod",{"Hook Method","Spoof Method"})
+local hitboxes={}
+local function restoreHitbox(part,original)
+    pcall(function()
+        if part.Parent then
+            part.Size=original.size
+            part.Transparency=original.transparency
+            part.CanCollide=false
+            part.CanQuery=original.query
+            part.CanCollide=original.collide
+        end
+    end)
+    hitboxes[part]=nil
+end
+local function restoreAllHitboxes()
+    for part,original in pairs(hitboxes) do restoreHitbox(part,original) end
+end
+local function hitboxStep()
+    if not state.Hitbox or not round.InRound() then
+        if next(hitboxes) then restoreAllHitboxes() end
+        return
+    end
+    local valid={}
+    local size=Vector3.new(state.HitboxSize,state.HitboxSize,state.HitboxSize)
+    for _,p in ipairs(Players:GetPlayers()) do
+        if p~=LP and round.IsAlive(p) then
+            local _,root=parts(p)
+            if root and root:IsA("BasePart") then
+                valid[root]=true
+                if not hitboxes[root] then hitboxes[root]={size=root.Size,transparency=root.Transparency,collide=root.CanCollide,query=root.CanQuery} end
+                pcall(function()
+                    if root.Size~=size then root.Size=size end
+                    if root.Transparency~=state.HitboxTransparency/100 then root.Transparency=state.HitboxTransparency/100 end
+                    if root.CanCollide then root.CanCollide=false end
+                    if not root.CanQuery then root.CanQuery=true end
+                end)
+            end
+        end
+    end
+    for part,original in pairs(hitboxes) do
+        if not valid[part] then restoreHitbox(part,original) end
+    end
+end
+Hub:Section("Combat","HITBOX")
+Hub:Toggle("Combat","Hitbox Expander",false,function(v)
+    state.Hitbox=v
+    if not v then restoreAllHitboxes() end
+end)
+sliderUI("Combat","Hitbox Size","HitboxSize",2,30,1,"")
+sliderUI("Combat","Hitbox Transparency","HitboxTransparency",0,100,1,"%")
+Hub:Section("Combat","AIMLOCK")
+toggleUI("Combat","Aimlock Murderer","AimlockMurderer")
+toggleUI("Combat","Aimlock Sheriff","AimlockSheriff")
+toggleUI("Combat","Wall Check (Aimlock)","AimlockWallCheck")
+local hitboxElapsed=0
+connect(RS.Heartbeat,function(dt)
+    if not state.Hitbox and not next(hitboxes) then return end
+    hitboxElapsed+=dt
+    if hitboxElapsed>=0.1 then
+        hitboxElapsed=0
+        pcall(hitboxStep)
+    end
+end)
+local aimlockRay=params()
+local lockName="AgonyMM2Aimlock"
+local function aimlockStep(dt)
+    if not running() or (not state.AimlockMurderer and not state.AimlockSheriff) or not round.InRound() then return end
+    local cam=workspace.CurrentCamera
+    local character=LP.Character
+    local origin=character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+    if not cam or not origin then return end
+    local current=cam.CFrame
+    local best,bestDot=nil,-math.huge
+    local function consider(target)
+        if not target or target==LP or not round.IsAlive(target) then return end
+        local char,root=parts(target)
+        local bone=char and (char:FindFirstChild("Head") or root)
+        if not bone then return end
+        local dir=bone.Position-current.Position
+        if dir.Magnitude<0.01 then return end
+        if state.AimlockWallCheck then
+            aimlockRay.FilterDescendantsInstances={character,char}
+            if workspace:Raycast(origin.Position,bone.Position-origin.Position,aimlockRay) then return end
+        end
+        local dot=current.LookVector:Dot(dir.Unit)
+        if dot>bestDot then best,bestDot=bone,dot end
+    end
+    if state.AimlockMurderer then consider(round.Murderer()) end
+    if state.AimlockSheriff then consider(round.Sheriff()) end
+    if best then
+        local alpha=1-math.pow(0.82,math.clamp(dt,0,0.1)*60)
+        cam.CFrame=current:Lerp(CFrame.lookAt(current.Position,best.Position),alpha)
+    end
+end
+RS:BindToRenderStep(lockName,Enum.RenderPriority.Camera.Value+1,function(dt) pcall(aimlockStep,dt) end)
 Hub:Section("Combat","PREDICTION SETTINGS")
 dropUI("Combat","Prediction Mode","PredictionMode",{"Dynamic","Linear","Acceleration"})
 toggleUI("Combat","Wall Check","WallCheck")
@@ -3071,6 +3237,9 @@ end
 Hub:OnDestroy(function()
     setKick(false)
     restoreSpeed()
+    restoreNoclip()
+    restoreAllHitboxes()
+    pcall(function() RS:UnbindFromRenderStep(lockName) end)
     pcall(farm.Surface)
     pcall(mover.Stop)
     unhook()
@@ -3081,7 +3250,7 @@ Hub:OnDestroy(function()
     if gunBillboard then gunBillboard:Destroy() end
     restoreXray()
 end)
-connect(LP.CharacterAdded,function() restoreSpeed();pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
+connect(LP.CharacterAdded,function() restoreSpeed();restoreNoclip();restoreAllHitboxes();pcall(mover.Stop);farm.Reset();table.clear(previousSamples) end)
 task.spawn(function()
     task.wait(3)
     if not running() then return end
