@@ -1088,16 +1088,24 @@ function Hub:Button(tab, name, text, callback)
     return b
 end
 function Hub:Dropdown(tab, name, values, default, callback)
-    local entries = {}
-    for _, value in ipairs(values) do
-        table.insert(entries, {label = tostring(value), value = value})
+    local dynamic=type(values)=="function"
+    local function list()
+        if dynamic then return values() end
+        return values
+    end
+    local function entries()
+        local rows={}
+        for _,value in ipairs(list()) do
+            table.insert(rows,{label=tostring(value),value=value})
+        end
+        return rows
     end
     local function allowed(v)
-        for _,entry in ipairs(values) do if entry==v then return true end end
+        for _,entry in ipairs(list()) do if entry==v then return true end end
         return false
     end
     local selected=default
-    if selected==nil or not allowed(selected) then selected=values[1] end
+    if selected==nil or not allowed(selected) then selected=list()[1] end
     local b=rightButton(card(pageFor(tab),name),selected==nil and "SELECT" or tostring(selected))
     local function get() return selected end
     local function set(value)
@@ -1107,7 +1115,7 @@ function Hub:Dropdown(tab, name, values, default, callback)
         b.Text=tostring(value)
         if changed then call(callback,value) end
     end
-    dropdown(b,entries,set)
+    dropdown(b,dynamic and entries or entries(),set)
     if validScalar(selected) then registerConfig(tab,name,selected,get,set,function(v) return validScalar(v) and allowed(v) end) end
     return get,set
 end
@@ -1701,12 +1709,21 @@ local Hub = AgonyUI.Create({
     TabIcons = {
         Home = "rbxassetid://10723407389",
         Main = "rbxassetid://10723424838",
-        Farm = "rbxassetid://10734975692",
-        Egg = "rbxassetid://10723345518",
-        Event = "rbxassetid://10734918735",
-        Island = "rbxassetid://10734910680",
-        Boss = "rbxassetid://10734962068",
-        Trade = "rbxassetid://10709768019",
+        Play = "rbxassetid://10734923549",
+        Bosses = "rbxassetid://10734962068",
+        Summon = "rbxassetid://10734966248",
+        Heroes = "rbxassetid://10709818626",
+        Gear = "rbxassetid://10734951847",
+        Pets = "rbxassetid://10723345518",
+        Guild = "rbxassetid://10747373426",
+        Rewards = "rbxassetid://10723396402",
+        Extras = "rbxassetid://10734963400",
+        Overview = "rbxassetid://10709773755",
+        Battles = "rbxassetid://10734975692",
+        Inventory = "rbxassetid://10709769841",
+        Community = "rbxassetid://10734888000",
+        Market = "rbxassetid://10734952479",
+        History = "rbxassetid://10723407335",
         Settings = "rbxassetid://10734950309",
     },
 })
@@ -4509,8 +4526,37 @@ Hub:Section("Summon","Local settings")
 Hub:Report("Summon")("Configure your script here. These options do not run game actions.")
 Hub:Section("Summon","Auto summon")
 Hub:Toggle("Summon","Auto summon",S.Summon,change("Summon"))
-Hub:Textbox("Summon","Banner","Enter value",S.Banner,change("Banner"))
-Hub:Textbox("Summon","Summon tier","Enter value",S.Tier,change("Tier"))
+local cachedDefs
+local function summonChoices(isBanner)
+    local names={isBanner and "Standard" or "Normal"}
+    local seen={[names[1]]=true}
+    if not cachedDefs and game then
+        local shared=game:GetService("ReplicatedStorage"):FindFirstChild("Shared")
+        local module=shared and shared:FindFirstChild("Defs")
+        if module and module:IsA("ModuleScript") then
+            local ok,result=pcall(require,module)
+            if ok and type(result)=="table" then cachedDefs=result end
+        end
+    end
+    local defs=cachedDefs or {}
+    local rows=defs[isBanner and "Banners" or "SummonTiers"]
+    for _,row in ipairs(asTable(rows)) do
+        if type(row)=="table" and type(row.name)=="string" and row.name~="" and not seen[row.name] then
+            local include=row.cost
+            if isBanner then
+                local ok,live=pcall(defs.BannerLive,row,math.floor(workspace:GetServerTimeNow()))
+                include=ok and live
+            end
+            if include then
+                names[#names+1]=row.name
+                seen[row.name]=true
+            end
+        end
+    end
+    return names
+end
+Hub:Dropdown("Summon","Banner",function() return summonChoices(true) end,S.Banner,change("Banner"))
+Hub:Dropdown("Summon","Summon tier",function() return summonChoices(false) end,S.Tier,change("Tier"))
 Hub:Dropdown("Summon","Batch",{1, 10, 50},S.Batch,change("Batch"))
 Hub:Slider("Summon","Keep at least (gems)",0,1000000,S.GemReserve,change("GemReserve"),1000)
 Hub:Slider("Summon","Summons per session (0 = no limit)",0,5000,S.SummonMax,change("SummonMax"),10)
